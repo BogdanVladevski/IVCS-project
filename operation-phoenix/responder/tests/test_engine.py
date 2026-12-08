@@ -200,7 +200,7 @@ def test_escalates_to_human_when_ladder_exhausted(tmp_path):
     d.ineffective.update({"restart", "recreate"})
     inc = run(eng, "api")
     assert inc.state == State.ESCALATED
-    assert any("VM snapshot" in n for n in inc.notes)
+    assert any("phoenix.sh up" in n for n in inc.notes)
 
 
 def test_failed_action_moves_to_next_rung(tmp_path):
@@ -446,3 +446,19 @@ def test_health_reports_stalled_watchdog(tmp_path):
     assert client.get("/health").status_code == 200
     eng.last_tick -= 3600                 # no watchdog pass for an hour
     assert client.get("/health").status_code == 503
+
+
+def test_escalated_service_is_not_reopened_every_tick(tmp_path):
+    eng, d = make(tmp_path, failure_threshold=1)
+    d.add("phoenix-api", health="unhealthy", networks=["phoenix-frontend", "phoenix-backend"])
+    d.ineffective.update({"restart", "recreate"})
+    inc = run(eng, "api")
+    assert inc.state == State.ESCALATED
+    opened = []
+    eng.open_incident = lambda svc, src, **kw: opened.append(svc)
+    eng.tick()
+    eng.tick()
+    assert "api" not in opened          # a human has it now
+    eng.quiet_until["api"] = 0          # quiet period over
+    eng.tick()
+    assert "api" in opened

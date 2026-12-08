@@ -9,7 +9,13 @@ RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.title="phoenix-responder" \
       org.opencontainers.image.description="Operation Phoenix closed-loop incident responder"
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=9095 PHOENIX_CONFIG=/etc/phoenix/phoenix.yml
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=9095 PHOENIX_CONFIG=/etc/phoenix/phoenix.yml HOME=/tmp
+# virsh (libvirt client): the responder manages the KVM backup VM through the
+# host's libvirt socket, which docker-compose.yml mounts at /var/run/libvirt.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libvirt-clients \
+ && apt-get upgrade -y \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /install /usr/local
 WORKDIR /opt/responder
 COPY phoenix/ phoenix/

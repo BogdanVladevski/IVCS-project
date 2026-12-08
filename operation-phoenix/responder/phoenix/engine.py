@@ -1,10 +1,8 @@
 """The closed loop: detect -> diagnose -> recover -> verify -> report.
 
-Two detection paths feed the same engine:
-  * the watchdog thread actively probes every service every few seconds;
-  * Alertmanager POSTs firing alerts to /alerts (Prometheus rules).
-Whichever sees the failure first opens the incident; the other is
-de-duplicated because only one incident per service may be active.
+The watchdog thread probes every service (containers over HTTP/TCP, the
+KVM backup VM through its guest agent) every 2 seconds. A failure opens an
+incident; only one incident per service can be active at a time.
 """
 from __future__ import annotations
 
@@ -20,7 +18,7 @@ from prometheus_client import Counter, Gauge, Histogram
 from . import playbooks, report
 from .config import Settings
 from .diagnose import config_drift, diagnose, disk_usage
-from .models import Action, Cause, Diagnosis, Incident, State
+from .models import Action, Cause, Diagnosis, Incident, ProbeResult, State
 from .probes import probe
 
 log = logging.getLogger("phoenix.engine")
@@ -37,10 +35,12 @@ MTTD = Histogram("phoenix_detection_seconds", "First failure to detection",
 
 
 class Engine:
-    def __init__(self, settings: Settings, docker, probe_fn=probe, sleep=time.sleep):
+    def __init__(self, settings: Settings, docker, probe_fn=probe, sleep=time.sleep, vm=None):
         self.s = settings
         self.docker = docker
-        self.probe = probe_fn
+        self.vm = vm                      # VirshOps (KVM/libvirt) or None
+        self._raw_probe = probe_fn
+        self.probe = self._probe
         self.sleep = sleep
         self.active: dict[str, Incident] = {}
         self.history: deque[Incident] = deque(maxlen=200)
@@ -53,6 +53,20 @@ class Engine:
         self.last_tick = self.started          # watchdog liveness, exposed by GET /health
         self._baselined = False
         self.seen_healthy: set[str] = set()
+        self.last_probe: dict[str, ProbeResult] = {}   # latest watchdog result, for the Control Room
+        self.quiet_until: dict[str, float] = {}         # after an escalation: a human has it, stop re-opening
+
+    def _probe(self, spec_probe: dict) -> ProbeResult:
+        """HTTP/TCP probes for containers; guest-agent ping (through libvirt) for VMs."""
+        if spec_probe.get("type") == "vm-agent":
+            if self.vm is None:
+                return ProbeResult(False, "libvirt not available")
+            return self.vm.ping(spec_probe["domain"], int(spec_probe.get("timeout", 3)))
+        return self._raw_probe(spec_probe)
+
+    def vm_watchable(self, spec) -> bool:
+        """A VM is only watched if libvirt is reachable and the VM has been created."""
+        return self.vm is not None and self.vm.available() and self.vm.state(spec.domain).exists
 
     # ---------------------------------------------------------------- intake
     def open_incident(self, service: str, source: str, first_seen: float | None = None,
@@ -98,7 +112,7 @@ class Engine:
             inc.diagnosis = Diagnosis(Cause.DISK_PRESSURE, f"disk {self.s.disk_path} is {used:.0%} full",
                                       "host", {"used_ratio": round(used, 3)})
         else:
-            inc.diagnosis = diagnose(self.s.services[inc.service], self.s, self.docker, self.probe)
+            inc.diagnosis = diagnose(self.s.services[inc.service], self.s, self.docker, self.probe, vm=self.vm)
         d = inc.diagnosis
         INCIDENTS.labels(inc.service, d.cause.value, inc.source).inc()
         MTTD.labels(inc.service).observe(inc.mttd)
@@ -111,7 +125,7 @@ class Engine:
                 inc.verified_at = time.time()
                 inc.set_state(State.RESOLVED)
                 return
-            d = diagnose(self.s.services[inc.service], self.s, self.docker, self.probe)
+            d = diagnose(self.s.services[inc.service], self.s, self.docker, self.probe, vm=self.vm)
             if d.cause == Cause.TRANSIENT:      # flapping between ok and failing: treat as a hang
                 d = Diagnosis(Cause.UNRESPONSIVE, f"{inc.service} keeps failing verification", inc.service,
                               d.evidence)
@@ -137,7 +151,7 @@ class Engine:
                     self.sleep(1)
             else:
                 inc.notes.append(f"root cause is upstream dependency '{dep}'; recovering it first")
-                dep_diag = diagnose(self.s.services[dep], self.s, self.docker, self.probe)
+                dep_diag = diagnose(self.s.services[dep], self.s, self.docker, self.probe, vm=self.vm)
                 inc.log(f"dependency diagnosis: {dep_diag.cause.value} - {dep_diag.summary}")
                 if not self._recover(inc, dep, dep_diag):
                     return
@@ -147,7 +161,7 @@ class Engine:
                 inc.set_state(State.RESOLVED)
                 return
             # Keep the dependency as the recorded root cause; fix what is left.
-            d = diagnose(self.s.services[inc.service], self.s, self.docker, self.probe)
+            d = diagnose(self.s.services[inc.service], self.s, self.docker, self.probe, vm=self.vm)
             inc.notes.append(f"still failing after dependency fix: {d.cause.value} - {d.summary}")
             inc.log(f"re-diagnosis after dependency fix: {d.cause.value}")
 
@@ -167,7 +181,7 @@ class Engine:
             # 2. RECOVER -----------------------------------------------------
             inc.set_state(State.RECOVERING)
             try:
-                detail = playbooks.execute(step, spec, diag, self.docker)
+                detail = playbooks.execute(step, spec, diag, self.docker, vm=self.vm)
                 inc.actions.append(Action(f"{service}:{step}", True, detail))
                 ACTIONS.labels(service, step, "ok").inc()
                 inc.log(f"action {step} on {service}: {detail}")
@@ -204,10 +218,15 @@ class Engine:
         while time.time() < deadline or checks < need:
             checks += 1
             r = self.probe(spec.probe)
-            st = self.docker.state(spec.container, log_lines=0)
-            ok = r.ok and st.status == "running" and st.health != "unhealthy"
-            inc.verification.append({"t": time.time(), "service": service, "ok": ok,
-                                     "detail": f"{r.detail}, container {st.status}/{st.health or 'no-healthcheck'}"})
+            if spec.kind == "vm":
+                vst = self.vm.state(spec.domain)
+                ok = r.ok and vst.status == "running"
+                detail = f"{r.detail}, VM {vst.status}"
+            else:
+                st = self.docker.state(spec.container, log_lines=0)
+                ok = r.ok and st.status == "running" and st.health != "unhealthy"
+                detail = f"{r.detail}, container {st.status}/{st.health or 'no-healthcheck'}"
+            inc.verification.append({"t": time.time(), "service": service, "ok": ok, "detail": detail})
             streak = streak + 1 if ok else 0
             if streak >= need:
                 return True
@@ -226,8 +245,9 @@ class Engine:
     def _escalate(self, inc: Incident, reason: str) -> None:
         inc.set_state(State.ESCALATED)
         inc.notes.append(reason)
-        inc.notes.append("Tier-3 fallback: restore the VM snapshot 'phoenix-baseline' "
-                         "(vm/snapshot.sh restore) and re-run docker compose up -d.")
+        inc.notes.append("Manual fallback: './phoenix.sh up' rebuilds the containers; "
+                         "'vm/phoenix-vm.sh revert' restores the backup VM; "
+                         "'backup/restore.sh' restores the database from the latest backup.")
         self._notify(f"[Operation Phoenix] ESCALATION {inc.id}: {reason}")
 
     def _notify(self, text: str) -> None:
@@ -256,12 +276,16 @@ class Engine:
                     f"{int(self.s.flap_window)} s. Automatic recovery masks a recurring fault; needs a human.")
             inc.notes.append(note)
             self._notify(f"[Operation Phoenix] {note}")
+        if inc.state == State.ESCALATED:
+            # Without this the watchdog would open the same incident again every
+            # interval (found when the dev machine's disk really was 97% full).
+            self.quiet_until[inc.service] = time.time() + self.s.escalation_quiet
         if inc.state == State.RESOLVED:
             self.baseline_all()  # refresh known-good specs (e.g. a raised memory limit)
         try:
             paths = report.write(inc, self.s.reports_dir)
         except OSError as exc:
-            # e.g. reports/ not writable by uid 10002 (scripts/init.sh not run).
+            # e.g. reports/ not writable by the responder's user (wrong owner).
             # The incident is still available from GET /incidents.
             log.error("incident %s %s: could not write report to %s: %s",
                       inc.id, inc.state.value, self.s.reports_dir, exc)
@@ -271,7 +295,7 @@ class Engine:
     # ---------------------------------------------------------------- watchdog
     def baseline_all(self) -> None:
         for spec in self.s.services.values():
-            if self.docker.state(spec.container, 0).status == "running":
+            if spec.kind == "container" and self.docker.state(spec.container, 0).status == "running":
                 self.docker.capture_baseline(spec.container)
 
     def tick(self) -> None:
@@ -279,7 +303,12 @@ class Engine:
         for name, spec in self.s.services.items():
             if name in self.active:
                 continue
+            if spec.kind == "vm" and not self.vm_watchable(spec):
+                UP.labels(name).set(0)
+                self.last_probe[name] = ProbeResult(False, "unavailable")
+                continue                # no libvirt here, or the VM was not created yet
             r = self.probe(spec.probe)
+            self.last_probe[name] = r
             UP.labels(name).set(1 if r.ok else 0)
             if not r.ok and name not in self.seen_healthy and time.time() - self.started < self.s.startup_grace:
                 continue                # still booting (e.g. web waits for api): not an incident
@@ -289,6 +318,8 @@ class Engine:
                 self.first_fail.pop(name, None)
                 if config_drift(spec):  # latent fault: config changed but not yet loaded
                     self.open_incident(name, "watchdog:drift", hint=Cause.CONFIG_DRIFT)
+                    continue
+                if spec.kind == "vm":
                     continue
                 if spec.networks:       # latent fault: topology drift (e2e test S6 finding)
                     attached = self.docker.state(spec.container, log_lines=0).networks
@@ -300,10 +331,15 @@ class Engine:
                 continue
             self.first_fail.setdefault(name, time.time())
             self.fail_streak[name] += 1
-            if self.fail_streak[name] >= self.s.failure_threshold:
+            if self.fail_streak[name] >= self.s.failure_threshold and not self._quiet(name):
                 self.open_incident(name, "watchdog", first_seen=self.first_fail[name])
-        if disk_usage(self.s.disk_path) >= self.s.disk_threshold and "host" not in self.active:
+        if (disk_usage(self.s.disk_path) >= self.s.disk_threshold and "host" not in self.active
+                and not self._quiet("host")):
             self.open_incident("host", "watchdog", hint=Cause.DISK_PRESSURE)
+
+    def _quiet(self, service: str) -> bool:
+        """True while a recently escalated service is left to the human."""
+        return time.time() < self.quiet_until.get(service, 0)
 
     def run_forever(self) -> None:
         # Nothing in here may escape: if this thread dies, detection stops while

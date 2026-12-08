@@ -20,6 +20,10 @@ class Cause(str, enum.Enum):
     DEPENDENCY_DOWN = "dependency_down"          # a service it depends on is down
     UNRESPONSIVE = "unresponsive"                # running but probes fail (hang)
     DISK_PRESSURE = "disk_pressure"              # host disk almost full
+    VM_MISSING = "vm_missing"                    # libvirt domain does not exist
+    VM_STOPPED = "vm_stopped"                    # VM shut off or crashed
+    VM_PAUSED = "vm_paused"                      # VM frozen (virsh suspend)
+    VM_UNRESPONSIVE = "vm_unresponsive"          # VM running, guest OS not answering
     TRANSIENT = "transient"                      # healthy again before any action was taken
     UNKNOWN = "unknown"
 

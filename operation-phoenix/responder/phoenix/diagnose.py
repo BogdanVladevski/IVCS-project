@@ -14,6 +14,9 @@ cheapest-to-confirm explanation wins:
   8. dependency down    -> DEPENDENCY_DOWN (target = the dependency)
   9. probe passes now   -> TRANSIENT (healthy again: nothing to fix)
  10. otherwise          -> UNRESPONSIVE (running, but not answering)
+
+Virtual machines (kind: vm) have their own, shorter list: missing, stopped,
+paused, healthy again (transient), unresponsive. See diagnose_vm().
 """
 from __future__ import annotations
 
@@ -42,7 +45,27 @@ def config_drift(spec: ServiceSpec) -> dict | None:
     return None
 
 
-def diagnose(spec: ServiceSpec, settings: Settings, docker, probe_fn=probe) -> Diagnosis:
+def diagnose_vm(spec: ServiceSpec, vm, probe_fn) -> Diagnosis:
+    st = vm.state(spec.domain)
+    ev = {"domain": spec.domain, "status": st.status}
+    if not st.exists:
+        return Diagnosis(Cause.VM_MISSING, f"VM {spec.domain} does not exist (create it: ./vm/phoenix-vm.sh create)",
+                         spec.name, ev)
+    if st.status in ("shut off", "crashed", "shutdown"):
+        return Diagnosis(Cause.VM_STOPPED, f"VM {spec.domain} is {st.status}", spec.name, ev)
+    if st.status in ("paused", "pmsuspended"):
+        return Diagnosis(Cause.VM_PAUSED, f"VM {spec.domain} is paused (frozen)", spec.name, ev)
+    res = probe_fn(spec.probe)
+    if res.ok:
+        return Diagnosis(Cause.TRANSIENT, f"VM {spec.domain} is healthy again ({res.detail}); no action needed",
+                         spec.name, {**ev, "probe": res.detail})
+    return Diagnosis(Cause.VM_UNRESPONSIVE, f"VM {spec.domain} is {st.status} but the guest does not answer "
+                     f"({res.detail})", spec.name, {**ev, "probe": res.detail})
+
+
+def diagnose(spec: ServiceSpec, settings: Settings, docker, probe_fn=probe, vm=None) -> Diagnosis:
+    if spec.kind == "vm":
+        return diagnose_vm(spec, vm, probe_fn)
     st = docker.state(spec.container)
     ev = {
         "container": spec.container,
@@ -86,6 +109,8 @@ def diagnose(spec: ServiceSpec, settings: Settings, docker, probe_fn=probe) -> D
         dspec = settings.services.get(dep)
         if dspec is None:
             continue
+        if dspec.kind == "vm":
+            continue                    # containers never depend on the VM at runtime
         res = probe_fn(dspec.probe)
         if not res.ok:
             return Diagnosis(Cause.DEPENDENCY_DOWN, f"{spec.name} is failing because dependency {dep} is down "

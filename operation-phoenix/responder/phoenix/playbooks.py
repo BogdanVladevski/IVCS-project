@@ -17,6 +17,10 @@ is escalated to a human (with the Tier-3 suggestion: restore the VM snapshot).
   dependency_down    (handled on the dependency itself)
   unresponsive       restart                   recreate from baseline
   disk_pressure      prune dangling images     (escalate)
+  vm_stopped         virsh start               revert to snapshot
+  vm_paused          virsh resume              virsh reset
+  vm_unresponsive    virsh reset               revert to snapshot
+  vm_missing         (escalate: a human must create it)
 """
 from __future__ import annotations
 
@@ -36,6 +40,10 @@ LADDER = {
     Cause.NETWORK_DETACHED: ["reconnect_networks", "restart"],
     Cause.UNRESPONSIVE: ["restart", "recreate"],
     Cause.DISK_PRESSURE: ["prune_images"],
+    Cause.VM_STOPPED: ["vm_start", "vm_revert"],
+    Cause.VM_PAUSED: ["vm_resume", "vm_reset"],
+    Cause.VM_UNRESPONSIVE: ["vm_reset", "vm_revert"],
+    Cause.VM_MISSING: [],
     Cause.UNKNOWN: ["restart", "recreate"],
 }
 
@@ -46,9 +54,21 @@ def plan(cause: Cause, attempt: int) -> str | None:
     return steps[attempt - 1] if attempt <= len(steps) else None
 
 
-def execute(step: str, spec: ServiceSpec, diag: Diagnosis, docker) -> str:
+def execute(step: str, spec: ServiceSpec, diag: Diagnosis, docker, vm=None) -> str:
     if step == "prune_images":          # host-level step: no container involved
         return docker.prune_images()
+    if step.startswith("vm_"):
+        d = spec.domain
+        if step == "vm_start":
+            return vm.start(d)
+        if step == "vm_resume":
+            return vm.resume(d)
+        if step == "vm_reset":
+            return vm.reset(d)
+        if step == "vm_revert":
+            if not spec.snapshot:
+                raise RuntimeError("no snapshot configured for this VM")
+            return vm.revert(d, spec.snapshot)
     c = spec.container
     if step == "start":
         st = docker.state(c)

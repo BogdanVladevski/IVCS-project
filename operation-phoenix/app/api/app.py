@@ -154,14 +154,22 @@ def products():
 @app.post("/api/orders")
 def create_order():
     body = request.get_json(silent=True) or {}
-    product_id, qty = body.get("product_id"), int(body.get("quantity", 1))
-    if not product_id or qty < 1:
+    try:
+        product_id, qty = int(body.get("product_id") or 0), int(body.get("quantity", 1))
+    except (TypeError, ValueError):
+        product_id, qty = 0, 0
+    if product_id < 1 or qty < 1:
+        # Bad client input is a 400, not a 500: it must not count as a server
+        # error in the ApiHighErrorRate alert.
         return jsonify(error="product_id and quantity >= 1 required"), 400
     with _db() as conn:
         row = conn.execute(
-            "INSERT INTO orders (product_id, quantity) VALUES (%s, %s) RETURNING id, created_at",
-            (product_id, qty),
+            "INSERT INTO orders (product_id, quantity) SELECT id, %s FROM products WHERE id = %s "
+            "RETURNING id, created_at",
+            (qty, product_id),
         ).fetchone()
+    if row is None:
+        return jsonify(error=f"unknown product {product_id}"), 400
     return jsonify(order_id=row[0], created_at=row[1].isoformat()), 201
 
 

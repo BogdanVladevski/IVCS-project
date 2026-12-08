@@ -1,0 +1,7 @@
+.env
+runtime/
+reports/*
+!reports/.gitkeep
+security/results/
+__pycache__/
+.pytest_cache/

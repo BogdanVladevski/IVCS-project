@@ -153,7 +153,7 @@ Every command of the script, and the `virsh` command it runs:
 How the responder (a container) controls the VM: docker-compose mounts the
 host's libvirt socket `/var/run/libvirt` into it, runs it as your user id and
 adds the host's `libvirt` group. That is the same permission you have in a
-terminal, nothing more. If libvirt is not reachable, the VM tile says
+terminal, nothing more. If libvirt is not reachable, the backup-vm card says
 *not available* and the containers keep working.
 
 Why the **guest agent** for the health check and not ping/HTTP: it proves the
@@ -164,7 +164,21 @@ libvirt's networks.
 ## 6. Monitoring: the Control Room (Boris)
 
 Files: `responder/phoenix/static/control_room.html` (one HTML file, no external
-libraries, works offline) and `responder/phoenix/server.py`.
+libraries or web fonts, works offline) and `responder/phoenix/server.py`.
+
+What is on the page, top to bottom:
+
+| Part | Shows |
+|---|---|
+| Top numbers | incidents, how many healed automatically, median and last time to heal, last backup |
+| Healing note | appears only while Phoenix is fixing something: the service, the cause and the action |
+| Service cards | status (Healthy / Down / Healing / Not available), CPU %, memory, a CPU line for the last ~2 minutes, processes, break buttons |
+| Time to heal chart | one bar per incident (newest in green, red if a human was needed) |
+| Self-healing rate | the share of incidents fixed without a person |
+| Incident timeline and backups | every incident with cause, action and time; backup and drill status |
+
+A break button needs two clicks: the first click arms it (it turns red and says
+"Click again" for 3 seconds), the second one breaks the service.
 
 | Endpoint | What |
 |---|---|
@@ -179,7 +193,8 @@ Where the numbers come from:
 - containers: Docker stats API (the same as `docker stats`). CPU % = CPU time used
   by the container ÷ CPU time of the whole machine in the same moment × number of CPUs.
 - VM: `virsh domstats` (`cpu.time`, `balloon.current`, `balloon.unused`, `vcpu.current`).
-- A background thread collects them every 2 s, so the page is always fast.
+- A background thread collects them every 2 s and keeps the last 60 CPU samples per
+  service, so the page is always fast and the CPU lines are full even right after opening it.
 
 Safety of the buttons: the page listens only on `127.0.0.1`; a button request
 must be JSON and come from the page itself. Another website open in the same
@@ -219,7 +234,7 @@ ports), the networks, `.env` permissions, and `sshd -T` inside the VM.
 | Symptom | Cause / fix |
 |---|---|
 | `permission denied ... docker.sock` | not in the `docker` group yet: log out and in |
-| VM tile "not available" | `virsh -c qemu:///system list --all` must work for your user; `id` must show `libvirt`; then `./phoenix.sh up` again (it reads the group id) |
+| backup-vm card "Not available" | `virsh -c qemu:///system list --all` must work for your user; `id` must show `libvirt`; then `./phoenix.sh up` again (it reads the group id) |
 | `vm create` hangs at "waiting for the guest agent" | `virsh console phoenix-backup` (exit with Ctrl+]) and look at cloud-init; without internet the agent package cannot be installed |
 | `/dev/kvm missing` | enable VT-x / AMD-V in the BIOS |
 | backup "VM not running" | `./vm/phoenix-vm.sh start`; `./vm/phoenix-vm.sh ip` must print an address |

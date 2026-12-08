@@ -148,6 +148,7 @@ def test_status_endpoint_lists_every_service(tmp_path):
     assert set(names) == {"web", "api", "db", "backup-vm"}
     assert names["backup-vm"]["status"] == "healthy" and names["backup-vm"]["kind"] == "vm"
     assert names["backup-vm"]["mem_total_mb"] == 1024
+    assert isinstance(names["web"]["cpu_history"], list)
     assert j["kpis"]["incidents"] == 0 and j["vm_available"] is True
 
 
@@ -207,4 +208,4 @@ def test_chaos_error_is_reported_not_raised(tmp_path):
 def test_control_room_page_is_served(tmp_path):
     _, _, _, _, c = client(tmp_path)
     r = c.get("/")
-    assert r.status_code == 200 and b"Phoenix Control Room" in r.data
+    assert r.status_code == 200 and b"Control Room" in r.data

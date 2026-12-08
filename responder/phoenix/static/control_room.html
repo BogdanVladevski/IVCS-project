@@ -3,115 +3,214 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Phoenix Control Room</title>
+<title>Phoenix · Control Room</title>
 <style>
   :root {
-    --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3; --muted: #8b949e;
-    --ok: #2ea043; --bad: #f85149; --heal: #d29922; --off: #6e7681; --accent: #58a6ff;
+    --canvas: #eeeeef; --panel: #ffffff; --soft: #f7f7f8; --line: #e8e8ea; --line2: #dcdce0;
+    --ink: #111113; --ink2: #3f3f46; --muted: #8a8a93;
+    --green: #16a34a; --green-bg: #e7f6ec; --red: #dc2626; --red-bg: #fdecec;
+    --amber: #b45309; --amber-bg: #fdf3e1; --grey-bg: #f1f1f3;
+    --sans: "Inter", "Geist", "Segoe UI Variable", "Segoe UI", Ubuntu, "Helvetica Neue", Arial, sans-serif;
+    --mono: "Geist Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", "Ubuntu Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 16px 28px; border-bottom: 1px solid var(--line); }
-  header h1 { margin: 0; font-size: 26px; letter-spacing: .5px; }
-  header .sub { color: var(--muted); }
-  header .clock { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-  main { padding: 20px 28px; display: grid; gap: 20px; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--canvas); color: var(--ink); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 
-  .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
-  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
-  .kpi .v { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .kpi .l { color: var(--muted); font-size: 14px; }
+  /* ---------------------------------------------------------------- frame */
+  .app { display: grid; grid-template-columns: 216px 1fr; gap: 12px; padding: 12px; min-height: 100vh; }
+  aside { background: var(--panel); border-radius: 14px; padding: 18px 12px; display: flex; flex-direction: column; gap: 2px;
+          position: sticky; top: 12px; height: calc(100vh - 24px); }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 0 8px 18px; font-weight: 600; font-size: 15px; }
+  .brand svg { width: 20px; height: 20px; }
+  .nav { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 8px; color: var(--ink2);
+         text-decoration: none; font-size: 13.5px; cursor: pointer; }
+  .nav svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; flex: none; }
+  .nav:hover { background: var(--soft); }
+  .nav.on { background: var(--grey-bg); color: var(--ink); font-weight: 500; }
+  .nav-label { color: var(--muted); font-size: 11.5px; padding: 16px 10px 6px; }
+  .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding: 14px 10px 0; font-size: 12.5px; color: var(--muted); display: grid; gap: 6px; }
+  .side-foot b { color: var(--ink2); font-weight: 500; }
 
-  #banner { display: none; padding: 14px 20px; border-radius: 10px; font-size: 20px; font-weight: 600;
-            background: #3d2e00; border: 1px solid var(--heal); color: #f2cc60; }
-  #banner.show { display: block; animation: pulse 1.2s infinite; }
-  @keyframes pulse { 50% { opacity: .65; } }
+  main { background: var(--panel); border-radius: 14px; padding: 22px 26px 30px; min-width: 0; }
+  .head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+  .head h1 { margin: 0; font-size: 26px; font-weight: 500; letter-spacing: -0.02em; }
+  .head p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+  .head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line2); border-radius: 999px;
+          padding: 5px 11px; font-size: 12.5px; color: var(--ink2); background: var(--panel); white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.g { background: var(--green); } .dot.r { background: var(--red); } .dot.a { background: #d97706; }
 
-  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
-  .tile { background: var(--panel); border: 2px solid var(--line); border-radius: 12px; padding: 16px;
-          display: flex; flex-direction: column; gap: 10px; transition: border-color .3s, box-shadow .3s; }
-  .tile.healthy { border-color: var(--ok); }
-  .tile.down { border-color: var(--bad); box-shadow: 0 0 18px #f8514955; }
-  .tile.healing { border-color: var(--heal); box-shadow: 0 0 18px #d2992255; }
-  .tile.unavailable, .tile.starting { border-color: var(--off); opacity: .75; }
-  .tile h2 { margin: 0; font-size: 22px; display: flex; align-items: center; gap: 10px; }
-  .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--off); flex: none; }
-  .healthy .dot { background: var(--ok); } .down .dot { background: var(--bad); }
-  .healing .dot { background: var(--heal); animation: pulse .8s infinite; }
-  .role { color: var(--muted); margin-top: -6px; }
-  .badge { font-size: 13px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
-  .word { font-size: 20px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
-  .healthy .word { color: var(--ok); } .down .word { color: var(--bad); } .healing .word { color: var(--heal); }
-  .unavailable .word, .starting .word { color: var(--off); }
-  .detail { color: var(--muted); font-size: 14px; min-height: 2.8em; overflow: hidden; }
-  .meter { font-size: 14px; color: var(--muted); }
-  .bar { height: 8px; background: #21262d; border-radius: 4px; overflow: hidden; margin-top: 3px; }
-  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .6s; }
-  .facts { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
-  button { font: inherit; font-size: 14px; padding: 7px 12px; border-radius: 8px; cursor: pointer;
-           border: 1px solid #8e3a35; background: #2a1313; color: #ffb3ad; }
-  button:hover { background: #4a1d1b; }
-  button.ghost { border-color: var(--line); background: #21262d; color: var(--text); }
-  button:disabled { opacity: .4; cursor: not-allowed; }
+  /* ---------------------------------------------------------------- cards */
+  .grid { display: grid; gap: 12px; }
+  .kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: var(--panel); min-width: 0; }
+  .card.soft { background: var(--soft); border-color: transparent; }
+  .label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+  .label .pill { margin-left: auto; }
+  .big { font-size: 26px; margin-top: 10px; line-height: 1.1; color: var(--ink); }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 6px; padding: 1px 7px; font-size: 11.5px;
+          font-weight: 500; white-space: nowrap; background: var(--grey-bg); color: var(--ink2); }
+  .pill.g { background: var(--green-bg); color: var(--green); } .pill.r { background: var(--red-bg); color: var(--red); }
+  .pill.a { background: var(--amber-bg); color: var(--amber); }
 
-  .cols { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
-  .panel h3 { margin: 0 0 10px; font-size: 18px; }
-  table { width: 100%; border-collapse: collapse; font-size: 15px; }
-  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; }
-  .st-resolved { color: var(--ok); font-weight: 600; } .st-escalated { color: var(--bad); font-weight: 600; }
-  .st-active { color: var(--heal); font-weight: 600; }
-  .muted { color: var(--muted); }
-  #toast { position: fixed; right: 24px; bottom: 24px; background: #21262d; border: 1px solid var(--line);
-           border-radius: 10px; padding: 12px 16px; max-width: 420px; display: none; }
-  #toast.err { border-color: var(--bad); }
-  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
-           width: min(900px, 92vw); }
-  dialog::backdrop { background: #000a; }
-  @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, 1fr); } .cols { grid-template-columns: 1fr; } }
+  #notice { display: none; margin-top: 12px; border: 1px solid #f4dcb0; background: var(--amber-bg); color: #7c3f07;
+            border-radius: 10px; padding: 10px 14px; font-size: 13.5px; }
+  #notice.show { display: flex; gap: 10px; align-items: center; }
+
+  .section-title { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 12px; }
+  .section-title h2 { margin: 0; font-size: 16px; font-weight: 500; }
+  .section-title span { color: var(--muted); font-size: 12.5px; }
+
+  /* services */
+  .services { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .svc { display: flex; flex-direction: column; gap: 12px; }
+  .svc-top { display: flex; align-items: center; gap: 8px; }
+  .svc-top strong { font-size: 15px; font-weight: 600; }
+  .svc-top .pill { margin-left: auto; }
+  .role { color: var(--muted); font-size: 12.5px; margin-top: -8px; }
+  .state { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .state .why { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .metric .k { color: var(--muted); font-size: 11.5px; }
+  .metric .v { font-size: 18px; margin-top: 2px; }
+  .metric .v small { font-size: 12px; color: var(--muted); }
+  .spark { height: 44px; width: 100%; display: block; }
+  .bar { height: 4px; border-radius: 2px; background: var(--grey-bg); overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--ink2); transition: width .5s; }
+  .facts { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: 12px; }
+  .facts b { color: var(--ink2); font-weight: 500; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
+  button { font: inherit; font-size: 12.5px; border: 1px solid var(--line2); background: var(--panel); color: var(--ink2);
+           border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--ink2); color: var(--ink); }
+  button.break:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+  button.armed { background: var(--red); border-color: var(--red); color: #fff; }
+  button.dark { background: var(--ink); border-color: var(--ink); color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+
+  /* charts row */
+  .row2 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .chart-head { display: flex; align-items: flex-start; gap: 16px; }
+  .chart-head .right { margin-left: auto; text-align: right; }
+  .chart-head .big { margin-top: 2px; }
+  svg text { font-family: var(--mono); font-size: 10.5px; fill: var(--muted); }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 400; color: var(--muted); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  td.mono { font-family: var(--mono); font-size: 12.5px; }
+  .kv td:first-child { color: var(--muted); width: 42%; }
+  .empty { color: var(--muted); padding: 22px 10px; text-align: center; }
+
+  dialog { border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; width: min(860px, 92vw); color: var(--ink); }
+  dialog::backdrop { background: rgba(17, 17, 19, .25); }
+  dialog h3 { margin: 0 0 12px; font-weight: 500; }
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--ink); color: #fff;
+           border-radius: 999px; padding: 9px 16px; font-size: 13px; display: none; max-width: 80vw; }
+  #toast.err { background: var(--red); }
+  @media (max-width: 1250px) { .kpis { grid-template-columns: repeat(3, 1fr); } .services { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 900px) { .app { grid-template-columns: 1fr; } aside { display: none; } .row2 { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>&#128293; Phoenix Control Room</h1>
-  <span class="sub">containers + KVM, watched every <span id="every">2</span> s, healed automatically</span>
-  <span class="clock" id="clock"></span>
-</header>
-<main>
-  <section class="kpis">
-    <div class="kpi"><div class="v" id="k-inc">0</div><div class="l">incidents</div></div>
-    <div class="kpi"><div class="v" id="k-heal">0</div><div class="l">healed automatically</div></div>
-    <div class="kpi"><div class="v" id="k-last">-</div><div class="l">last time to heal</div></div>
-    <div class="kpi"><div class="v" id="k-med">-</div><div class="l">median time to heal</div></div>
-    <div class="kpi"><div class="v" id="k-bak">-</div><div class="l" id="k-bak-l">last backup to the VM</div></div>
-  </section>
-
-  <div id="banner"></div>
-
-  <section class="tiles" id="tiles"></section>
-
-  <section class="cols">
-    <div class="panel">
-      <h3>Incident timeline</h3>
-      <table>
-        <thead><tr><th>When</th><th>Service</th><th>What broke</th><th>What Phoenix did</th><th>Healed in</th></tr></thead>
-        <tbody id="incidents"><tr><td colspan="5" class="muted">No incidents yet. Break something!</td></tr></tbody>
-      </table>
+<div class="app">
+  <aside>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#111113" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3c2.5 3 4.5 5.2 4.5 8.3A4.5 4.5 0 0 1 12 15.8a4.5 4.5 0 0 1-4.5-4.5c0-1.6.6-2.8 1.5-3.9.3 1.4 1.1 2.3 2 2.6C10.8 7.6 11.2 5.2 12 3z"/>
+        <path d="M5 20h14"/></svg>
+      Phoenix
     </div>
-    <div class="panel">
-      <h3>Backups (KVM backup VM)</h3>
-      <table id="backup"></table>
+    <a class="nav on" data-target="top"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Overview</a>
+    <a class="nav" data-target="sec-services"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>Services</a>
+    <a class="nav" data-target="sec-healing"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Healing</a>
+    <a class="nav" data-target="sec-incidents"><svg viewBox="0 0 24 24"><path d="M12 8v5M12 16.5h.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Incidents</a>
+    <a class="nav" data-target="sec-backups"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>Backups</a>
+    <div class="nav-label">Under the hood</div>
+    <a class="nav" href="/incidents" target="_blank"><svg viewBox="0 0 24 24"><path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M14 4h6v6M20 4l-9 9"/></svg>Incidents JSON</a>
+    <a class="nav" href="/metrics" target="_blank"><svg viewBox="0 0 24 24"><path d="M8 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M14 4h6v6M20 4l-9 9"/></svg>Metrics</a>
+    <div class="side-foot">
+      <div><span class="dot g" id="alive-dot" style="display:inline-block;margin-right:6px"></span><b id="alive">Responder online</b></div>
+      <div>Updated <span class="num" id="updated">-</span></div>
     </div>
-  </section>
-</main>
+  </aside>
+
+  <main id="top">
+    <div class="head">
+      <div>
+        <h1>Control Room</h1>
+        <p>Phoenix IT · shop containers and the KVM backup server, healed automatically</p>
+      </div>
+      <div class="right">
+        <span class="chip"><span class="dot g"></span>Live · checks every <span class="num" id="every">2</span> s</span>
+        <span class="chip" id="kvm-chip"><span class="dot"></span>KVM</span>
+      </div>
+    </div>
+
+    <section class="grid kpis">
+      <div class="card"><div class="label">Incidents<span class="pill" id="k-active">none open</span></div>
+        <div class="big num" id="k-inc">0</div><div class="sub">since the responder started</div></div>
+      <div class="card"><div class="label">Healed automatically<span class="pill g" id="k-rate">-</span></div>
+        <div class="big num" id="k-heal">0</div><div class="sub" id="k-esc">0 handed to a human</div></div>
+      <div class="card"><div class="label">Median time to heal</div>
+        <div class="big num" id="k-med">-</div><div class="sub">detection → 3 healthy checks</div></div>
+      <div class="card"><div class="label">Last time to heal<span class="pill" id="k-last-svc">-</span></div>
+        <div class="big num" id="k-last">-</div><div class="sub" id="k-last-cause">-</div></div>
+      <div class="card"><div class="label">Last backup<span class="pill" id="k-bak-pill">-</span></div>
+        <div class="big num" id="k-bak">never</div><div class="sub" id="k-bak-sub">copied to the backup VM</div></div>
+    </section>
+
+    <div id="notice"><span class="pill a">Healing</span><span id="notice-text"></span></div>
+
+    <div class="section-title" id="sec-services"><h2>Services</h2><span>CPU from docker stats / virsh domstats · click a button twice to break it</span></div>
+    <section class="grid services" id="tiles"></section>
+
+    <div class="section-title" id="sec-healing"><h2>Healing</h2><span>every incident, oldest to newest</span></div>
+    <section class="grid row2">
+      <div class="card">
+        <div class="chart-head">
+          <div><div class="label">Time to heal per incident</div><div class="sub">seconds from detection to verified recovery</div></div>
+          <div class="right"><div class="label" style="justify-content:flex-end">Median</div><div class="big num" id="c-med">-</div></div>
+        </div>
+        <svg id="bars" class="spark" style="height:190px;margin-top:10px" viewBox="0 0 640 190" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="card">
+        <div class="label">Self-healing rate</div>
+        <div class="sub">incidents fixed without a person</div>
+        <svg id="gauge" viewBox="0 0 220 128" style="width:100%;max-width:280px;display:block;margin:14px auto 0"></svg>
+        <table class="kv" style="margin-top:10px">
+          <tr><td>Healed</td><td class="mono" id="g-heal">0</td></tr>
+          <tr><td>Handed to a human</td><td class="mono" id="g-esc">0</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid row2" style="margin-top:12px">
+      <div class="card" id="sec-incidents">
+        <div class="label" style="margin-bottom:6px">Incident timeline</div>
+        <table>
+          <thead><tr><th>Time</th><th>Service</th><th>What broke</th><th>What Phoenix did</th><th>Result</th></tr></thead>
+          <tbody id="incidents"><tr><td colspan="5" class="empty">No incidents yet. Break something above.</td></tr></tbody>
+        </table>
+      </div>
+      <div class="card" id="sec-backups">
+        <div class="label" style="margin-bottom:6px">Backups to the KVM VM<span class="pill" id="b-pill">-</span></div>
+        <table class="kv" id="backup"></table>
+      </div>
+    </section>
+  </main>
+</div>
 
 <dialog id="procs">
   <h3 id="procs-title">Processes</h3>
   <table><thead id="procs-head"></thead><tbody id="procs-body"></tbody></table>
-  <p><button class="ghost" onclick="document.getElementById('procs').close()">Close</button></p>
+  <p style="text-align:right;margin:16px 0 0"><button class="dark" onclick="document.getElementById('procs').close()">Close</button></p>
 </dialog>
 <div id="toast"></div>
 
@@ -119,11 +218,13 @@
 // Buttons per service: [action, label]. The server decides what each action does.
 const BUTTONS = {
   "web": [["freeze-web", "Freeze"], ["break-config", "Break config"]],
-  "api": [["kill-api", "Kill"], ["hang-api", "Hang"], ["leak-api", "Memory leak"], ["delete-api", "Delete"]],
+  "api": [["kill-api", "Kill"], ["hang-api", "Hang"], ["leak-api", "Leak memory"], ["delete-api", "Delete"]],
   "db": [["stop-db", "Stop"]],
   "backup-vm": [["vm-poweroff", "Power off"], ["vm-freeze", "Freeze"]],
 };
-const WORD = { healthy: "healthy", down: "DOWN", healing: "healing...", unavailable: "not available", starting: "starting" };
+const STATUS = { healthy: ["Healthy", "g"], down: ["Down", "r"], healing: ["Healing", "a"],
+                 unavailable: ["Not available", ""], starting: ["Starting", ""] };
+let armed = null;            // {action, until}: first click arms a button, second click breaks
 
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -132,141 +233,235 @@ function el(tag, cls, text) {
   if (text !== undefined && text !== null) e.textContent = text;   // textContent: never inject HTML
   return e;
 }
-function fmtTime(t) { return new Date(t * 1000).toLocaleTimeString(); }
+const SVGNS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+const words = (s) => (s || "").replaceAll("_", " ");
+const fmtTime = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 function ago(iso) {
-  if (!iso) return "-";
+  if (!iso) return null;
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
   if (s < 90) return Math.round(s) + " s ago";
   if (s < 5400) return Math.round(s / 60) + " min ago";
   return Math.round(s / 3600) + " h ago";
 }
 function toast(msg, err) {
-  const t = $("toast");
-  t.textContent = msg; t.className = err ? "err" : ""; t.style.display = "block";
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 4000);
+  const t = $("toast"); t.textContent = msg; t.className = err ? "err" : ""; t.style.display = "block";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.style.display = "none", 3500);
 }
 
-async function breakIt(action, label, service) {
-  if (!confirm(`Break ${service}: ${label}?`)) return;
+// ---------------------------------------------------------------- actions
+async function press(action, label, service) {
+  if (!armed || armed.action !== action || Date.now() > armed.until) {
+    armed = { action, until: Date.now() + 3000 };       // first click: arm
+    render(last);
+    return;
+  }
+  armed = null;
   const r = await fetch("/api/chaos/" + action, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
   const j = await r.json().catch(() => ({}));
-  if (r.ok) toast("💥 " + j.message); else toast("Could not do it: " + (j.error || r.status), true);
+  if (r.ok) toast(`${service}: ${j.message}`); else toast("Could not do it: " + (j.error || r.status), true);
   refresh();
 }
 
 async function showProcs(service) {
   const r = await fetch("/api/processes/" + service);
   const j = await r.json();
-  $("procs-title").textContent = `Processes inside ${service} (docker top)`;
+  $("procs-title").textContent = `Processes in ${service}  ·  docker top`;
   const head = $("procs-head"), body = $("procs-body");
   head.replaceChildren(); body.replaceChildren();
   const rows = j.processes || [];
-  if (!rows.length) { body.append(el("tr")); body.firstChild.append(el("td", "muted", j.error || "none")); }
+  if (!rows.length) { const tr = el("tr"); tr.append(el("td", "empty", j.error || "none")); body.append(tr); }
   else {
     const cols = Object.keys(rows[0]).filter(c => ["UID", "PID", "PPID", "STIME", "TIME", "CMD"].includes(c));
     const tr = el("tr"); cols.forEach(c => tr.append(el("th", null, c))); head.append(tr);
-    rows.forEach(p => { const r2 = el("tr"); cols.forEach(c => r2.append(el("td", null, p[c]))); body.append(r2); });
+    rows.forEach(p => { const r2 = el("tr"); cols.forEach(c => r2.append(el("td", "mono", p[c]))); body.append(r2); });
   }
   $("procs").showModal();
 }
 
-function meter(label, value, pct) {
-  const m = el("div", "meter", label + ": " + value);
-  const b = el("div", "bar"); const i = el("i");
-  i.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
-  b.append(i); m.append(b); return m;
+// ---------------------------------------------------------------- charts
+function sparkline(values) {
+  const W = 300, H = 44, s = svg("svg", { class: "spark", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none" });
+  const n = 60, max = Math.max(5, ...values) * 1.15;
+  const pts = values.map((v, i) => [W - (values.length - 1 - i) * (W / (n - 1)), H - 2 - (v / max) * (H - 6)]);
+  s.append(svg("line", { x1: 0, y1: H - 1, x2: W, y2: H - 1, stroke: "#e8e8ea", "stroke-width": 1 }));
+  if (pts.length > 1) {
+    const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    s.append(svg("path", { d: `${d} L${pts[pts.length - 1][0]} ${H} L${pts[0][0]} ${H} Z`, fill: "#16a34a", opacity: 0.08 }));
+    s.append(svg("path", { d, fill: "none", stroke: "#16a34a", "stroke-width": 1.5, "vector-effect": "non-scaling-stroke" }));
+  }
+  return s;
+}
+
+function bars(incidents) {
+  const s = $("bars"); s.replaceChildren();
+  const W = 640, H = 190, left = 34, bottom = 22, top = 8;
+  const list = incidents.slice().reverse().slice(-20);
+  const max = Math.max(10, ...list.map(i => i.mttr || 0));
+  const step = max > 30 ? 20 : max > 15 ? 10 : 5;
+  const top_v = Math.ceil(max / step) * step;
+  for (let v = 0; v <= top_v; v += step) {
+    const y = H - bottom - (v / top_v) * (H - bottom - top);
+    s.append(svg("line", { x1: left, y1: y, x2: W, y2: y, stroke: "#eeeef0", "stroke-width": 1 }));
+    const t = svg("text", { x: left - 8, y: y + 3.5, "text-anchor": "end" }); t.textContent = v + "s"; s.append(t);
+  }
+  if (!list.length) {
+    const t = svg("text", { x: (W + left) / 2, y: H / 2, "text-anchor": "middle" }); t.textContent = "no incidents yet"; s.append(t);
+    return;
+  }
+  const slot = (W - left - 6) / Math.max(list.length, 8), bw = Math.min(26, slot * 0.6);
+  list.forEach((inc, i) => {
+    const x = left + 6 + i * slot + (slot - bw) / 2;
+    const v = inc.mttr ?? (inc.state === "escalated" ? top_v : 0);
+    const h = Math.max(2, (v / top_v) * (H - bottom - top));
+    const lastOne = i === list.length - 1;
+    const fill = inc.state === "escalated" ? "#dc2626" : lastOne ? "#16a34a" : "#d4d4d8";
+    const r = svg("rect", { x, y: H - bottom - h, width: bw, height: h, rx: 3, fill });
+    const tip = svg("title", {}); tip.textContent = `${inc.service}: ${words(inc.cause)} · ${inc.mttr ?? "-"} s`; r.append(tip);
+    s.append(r);
+    const t = svg("text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle" }); t.textContent = inc.service.slice(0, 3); s.append(t);
+  });
+}
+
+function gauge(healed, total) {
+  const s = $("gauge"); s.replaceChildren();
+  const cx = 110, cy = 112, r = 90, pct = total ? healed / total : 0;
+  const arc = (a0, a1) => {
+    const p = (a) => [cx + r * Math.cos(Math.PI * (1 - a)), cy - r * Math.sin(Math.PI * (1 - a))];
+    const [x0, y0] = p(a0), [x1, y1] = p(a1);
+    return `M${x0} ${y0} A${r} ${r} 0 0 1 ${x1} ${y1}`;
+  };
+  s.append(svg("path", { d: arc(0, 1), stroke: "#ececee", "stroke-width": 12, fill: "none", "stroke-linecap": "round" }));
+  if (pct > 0) s.append(svg("path", { d: arc(0, Math.min(pct, 0.9999)), stroke: "#16a34a", "stroke-width": 12, fill: "none", "stroke-linecap": "round" }));
+  const t = svg("text", { x: cx, y: cy - 14, "text-anchor": "middle", style: "font-size:30px;fill:#111113" });
+  t.textContent = total ? Math.round(pct * 100) + "%" : "-"; s.append(t);
+  const t2 = svg("text", { x: cx, y: cy + 4, "text-anchor": "middle" }); t2.textContent = `${healed} of ${total}`; s.append(t2);
+}
+
+// ---------------------------------------------------------------- tiles
+function metric(k, v, unit, pct) {
+  const m = el("div", "metric"); m.append(el("div", "k", k));
+  const val = el("div", "v num", v); if (unit) val.append(el("small", null, " " + unit)); m.append(val);
+  if (pct !== undefined) { const b = el("div", "bar"), i = el("i"); i.style.width = Math.max(0, Math.min(100, pct)) + "%"; b.append(i); m.append(b); }
+  return m;
 }
 
 function tile(s) {
-  const t = el("div", "tile " + s.status);
-  const h = el("h2"); h.append(el("span", "dot"), el("span", null, s.name),
-    el("span", "badge", s.kind === "vm" ? "KVM VM" : "container"));
-  t.append(h, el("div", "role", s.role), el("div", "word", WORD[s.status] || s.status), el("div", "detail", s.detail));
+  const card = el("div", "card svc");
+  const top = el("div", "svc-top"); top.append(el("strong", null, s.name), el("span", "pill", s.kind === "vm" ? "KVM VM" : "container"));
+  const [word, tone] = STATUS[s.status] || [s.status, ""];
+  const st = el("div", "state"); st.append(el("span", "pill " + tone, word), el("span", "why", s.detail || ""));
+  card.append(top, el("div", "role", s.role), st);
 
-  if (s.cpu_pct !== undefined) t.append(meter("CPU", s.cpu_pct + " %", s.cpu_pct));
-  else t.append(meter("CPU", "-", 0));
-  if (s.mem_used_mb !== undefined && s.mem_used_mb !== null) {
-    const total = s.mem_limit_mb || s.mem_total_mb;
-    t.append(meter("Memory", s.mem_used_mb + (total ? " / " + total : "") + " MB", total ? 100 * s.mem_used_mb / total : 0));
-  } else t.append(meter("Memory", s.mem_total_mb ? s.mem_total_mb + " MB" : "-", 0));
+  const h = s.cpu_history || [];          // the server keeps the last 60 samples (one every ~2 s)
 
-  const facts = [];
-  facts.push("state: " + (s.state || "?") + (s.health ? " / " + s.health : ""));
-  if (s.pids !== undefined && s.pids !== null) facts.push("processes: " + s.pids);
-  if (s.vcpus) facts.push("vCPUs: " + s.vcpus);
-  if (s.restarts) facts.push("restarts: " + s.restarts);
-  t.append(el("div", "facts", facts.join("  ·  ")));
+  const ms = el("div", "metrics");
+  ms.append(metric("CPU", typeof s.cpu_pct === "number" ? s.cpu_pct.toFixed(1) : "-", typeof s.cpu_pct === "number" ? "%" : ""));
+  const total = s.mem_limit_mb || s.mem_total_mb;
+  if (s.mem_used_mb !== undefined && s.mem_used_mb !== null)
+    ms.append(metric("Memory", Math.round(s.mem_used_mb), total ? "/ " + total + " MB" : "MB", total ? 100 * s.mem_used_mb / total : undefined));
+  else ms.append(metric("Memory", total || "-", total ? "MB" : "", 0));
+  card.append(ms, sparkline(h));
 
-  const btns = el("div", "buttons");
+  const facts = el("div", "facts");
+  const fact = (k, v) => { const f = el("span", null, k + " "); f.append(el("b", null, v)); facts.append(f); };
+  fact("state", (s.state || "?") + (s.health ? " / " + s.health : ""));
+  if (s.pids !== undefined && s.pids !== null) fact("processes", s.pids);
+  if (s.vcpus) fact("vCPUs", s.vcpus);
+  if (s.restarts) fact("restarts", s.restarts);
+  card.append(facts);
+
+  const act = el("div", "actions");
   (BUTTONS[s.name] || []).forEach(([a, label]) => {
-    const b = el("button", null, label);
+    const isArmed = armed && armed.action === a && Date.now() < armed.until;
+    const b = el("button", "break" + (isArmed ? " armed" : ""), isArmed ? "Click again" : label);
     b.disabled = s.status !== "healthy";
-    b.title = "Break it on purpose";
-    b.onclick = () => breakIt(a, label, s.name);
-    btns.append(b);
+    b.onclick = () => press(a, label, s.name);
+    act.append(b);
   });
-  if (s.kind === "container") {
-    const p = el("button", "ghost", "Processes"); p.onclick = () => showProcs(s.name); btns.append(p);
-  }
-  t.append(btns);
-  return t;
+  if (s.kind === "container") { const p = el("button", null, "Processes"); p.onclick = () => showProcs(s.name); act.append(p); }
+  card.append(act);
+  return card;
 }
 
+// ---------------------------------------------------------------- render
+let last = null;
 function render(d) {
+  if (!d) return;
+  last = d;
   $("every").textContent = d.watchdog_seconds;
+  $("updated").textContent = new Date().toLocaleTimeString();
+  const kvm = $("kvm-chip"); kvm.replaceChildren(el("span", "dot " + (d.vm_available ? "g" : "")), document.createTextNode(d.vm_available ? "KVM connected" : "KVM not available"));
   $("tiles").replaceChildren(...d.services.map(tile));
 
-  const k = d.kpis;
+  const k = d.kpis, all = [...d.active, ...d.recent];
   $("k-inc").textContent = k.incidents;
-  $("k-heal").textContent = k.healed + (k.escalated ? ` (+${k.escalated} to a human)` : "");
-  $("k-last").textContent = k.mttr_last === null ? "-" : k.mttr_last + " s";
-  $("k-med").textContent = k.mttr_median === null ? "-" : k.mttr_median + " s";
+  $("k-active").textContent = d.active.length ? d.active.length + " open" : "none open";
+  $("k-active").className = "pill" + (d.active.length ? " a" : "");
+  $("k-heal").textContent = k.healed;
+  $("k-rate").textContent = k.incidents ? Math.round(100 * k.healed / k.incidents) + "%" : "-";
+  $("k-esc").textContent = `${k.escalated} handed to a human`;
+  $("k-med").textContent = k.mttr_median === null ? "-" : k.mttr_median.toFixed(1) + " s";
+  $("c-med").textContent = $("k-med").textContent;
+  const lastDone = d.recent.find(i => i.mttr !== null);
+  $("k-last").textContent = lastDone ? lastDone.mttr.toFixed(1) + " s" : "-";
+  $("k-last-svc").textContent = lastDone ? lastDone.service : "-";
+  $("k-last-cause").textContent = lastDone ? words(lastDone.cause) : "no incident yet";
 
   const b = d.backup || {};
-  $("k-bak").textContent = b.last_backup ? ago(b.last_backup) : "never";
-  const bt = $("backup"); bt.replaceChildren();
+  $("k-bak").textContent = ago(b.last_backup) || "never";
+  const bp = b.last_backup ? (b.ok === false ? ["failed", "r"] : ["OK", "g"]) : ["none", ""];
+  for (const id of ["k-bak-pill", "b-pill"]) { $(id).textContent = bp[0]; $(id).className = "pill " + bp[1]; }
+  $("k-bak-sub").textContent = b.ok === false ? (b.error || "not copied to the VM") : b.last_backup ? `${b.count_on_vm ?? "-"} copies on the backup VM` : "copied to the backup VM";
   const rows = [
-    ["Last backup", b.last_backup ? new Date(b.last_backup).toLocaleString() + (b.ok === false ? " (FAILED)" : "") : "never"],
+    ["Last backup", b.last_backup ? new Date(b.last_backup).toLocaleString() : "never"],
     ["File", b.file || "-"],
     ["Size", b.size_bytes ? (b.size_bytes / 1024).toFixed(1) + " KB" : "-"],
-    ["Backups on the VM", b.count_on_vm ?? "-"],
-    ["Schedule", b.schedule || "not installed (backup/install-timer.sh)"],
-    ["Last recovery drill", b.last_drill ? `${ago(b.last_drill.at)}: ${b.last_drill.result}, restored in ${b.last_drill.seconds} s` : "never"],
+    ["Copies on the VM", b.count_on_vm ?? "-"],
+    ["Schedule", b.schedule || "not installed"],
+    ["Last recovery drill", b.last_drill ? `${b.last_drill.result} · ${b.last_drill.seconds} s · ${ago(b.last_drill.at)}` : "never"],
   ];
-  rows.forEach(([a, v]) => { const tr = el("tr"); tr.append(el("th", null, a), el("td", null, v)); bt.append(tr); });
+  $("backup").replaceChildren(...rows.map(([a, v]) => { const tr = el("tr"); tr.append(el("td", null, a), el("td", "mono", v)); return tr; }));
 
-  const banner = $("banner");
   if (d.active.length) {
-    banner.textContent = "⚠ Healing now: " + d.active.map(i =>
-      `${i.service} - ${(i.cause || "diagnosing").replaceAll("_", " ")} → ${i.actions.join(", ") || "deciding..."}`).join("   |   ");
-    banner.className = "show";
-  } else banner.className = "";
+    $("notice-text").textContent = d.active.map(i =>
+      `${i.service}: ${words(i.cause) || "diagnosing"} → ${i.actions.join(", ") || "deciding"}`).join("   ·   ");
+    $("notice").className = "show";
+  } else $("notice").className = "";
 
-  const tb = $("incidents");
-  const all = [...d.active, ...d.recent];
-  if (!all.length) return;
-  tb.replaceChildren(...all.map(i => {
-    const tr = el("tr");
-    const active = !["resolved", "escalated"].includes(i.state);
-    tr.append(el("td", null, fmtTime(i.detected_at)), el("td", null, i.service),
-      el("td", null, (i.cause || "?").replaceAll("_", " ")),
-      el("td", null, i.actions.join(" → ") || "-"));
-    const res = el("td", active ? "st-active" : "st-" + i.state,
-      active ? i.state + "..." : (i.state === "resolved" ? (i.mttr === null ? "ok" : i.mttr + " s") : "needs a human"));
-    tr.append(res);
-    return tr;
-  }));
+  bars(d.recent.filter(i => ["resolved", "escalated"].includes(i.state)));
+  gauge(k.healed, k.incidents);
+  $("g-heal").textContent = k.healed; $("g-esc").textContent = k.escalated;
+
+  if (all.length) {
+    $("incidents").replaceChildren(...all.map(i => {
+      const tr = el("tr"), open = !["resolved", "escalated"].includes(i.state);
+      const res = open ? el("span", "pill a", i.state) :
+        i.state === "resolved" ? el("span", "pill g", i.mttr === null ? "healed" : `healed · ${i.mttr.toFixed(1)} s`) :
+        el("span", "pill r", "needs a human");
+      const td = el("td"); td.append(res);
+      tr.append(el("td", "mono", fmtTime(i.detected_at)), el("td", null, i.service), el("td", null, words(i.cause) || "-"),
+                el("td", "mono", i.actions.join(" → ") || "-"), td);
+      return tr;
+    }));
+  }
 }
 
 async function refresh() {
   try {
     const r = await fetch("/api/status");
     render(await r.json());
-  } catch (e) { toast("Control Room cannot reach the responder", true); }
+    $("alive").textContent = "Responder online"; $("alive-dot").className = "dot g";
+  } catch (e) {
+    $("alive").textContent = "Responder unreachable"; $("alive-dot").className = "dot r";
+  }
 }
+document.querySelectorAll(".nav[data-target]").forEach(a => a.onclick = () => {
+  document.querySelectorAll(".nav").forEach(n => n.classList.remove("on")); a.classList.add("on");
+  $(a.dataset.target).scrollIntoView({ behavior: "smooth", block: "start" });
+});
 setInterval(refresh, 1000);
-setInterval(() => $("clock").textContent = new Date().toLocaleTimeString(), 1000);
 refresh();
 </script>
 </body>

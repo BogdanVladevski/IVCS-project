@@ -19,6 +19,7 @@ import os
 import statistics
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
@@ -65,6 +66,7 @@ class Monitor:
         self.engine = engine
         self.interval = interval
         self.data: dict[str, dict] = {}
+        self.cpu_history: dict[str, deque] = {}     # last 60 CPU samples per service, for the line charts
         self._pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="stats")
 
     def _one(self, spec) -> dict:
@@ -93,6 +95,8 @@ class Monitor:
             specs = list(self.engine.s.services.values())
             for spec, res in zip(specs, self._pool.map(self._one, specs)):
                 self.data[spec.name] = res
+                cpu = res.get("cpu_pct")
+                self.cpu_history.setdefault(spec.name, deque(maxlen=60)).append(cpu if isinstance(cpu, (int, float)) else 0)
             time.sleep(self.interval)
 
 
@@ -194,7 +198,8 @@ def create_app(engine: Engine, monitor: Monitor | None = None) -> Flask:
             m = mon.get(name, {})
             word, detail = _service_status(engine, name, m)
             services.append({"name": name, "role": spec.role, "kind": spec.kind,
-                             "status": word, "detail": detail, **{k: v for k, v in m.items() if k != "detail"}})
+                             "status": word, "detail": detail, **{k: v for k, v in m.items() if k != "detail"},
+                             "cpu_history": list(monitor.cpu_history.get(name, [])) if monitor else []})
         with engine.lock:
             history = list(engine.history)[:100]
             active = list({id(v): v for v in engine.active.values()}.values())

@@ -4,7 +4,7 @@ CSCI 3711 practical project (UACS), team of 5.
 
 **The story.** *Phoenix IT* sells managed IT services. Its online shop runs in
 **Docker containers**, and its backups go to a **KVM virtual machine**. One web
-page, the **Control Room**, shows everything live. You press a button to break
+page, the **Control Room**, shows everything live. You click a button (twice) to break
 something (kill a container, freeze the VM...), and Phoenix finds the problem,
 picks the right fix, checks that it worked, and writes a report. Nobody has to
 touch a keyboard.
@@ -58,7 +58,7 @@ Open **http://localhost:9095** (Control Room) and **http://localhost:8080** (sho
 | api: Kill | `docker kill` | crashed (exit 137) | start it |
 | api: Delete | `docker rm -f` | container missing | re-create it from the saved spec |
 | api: Hang | API deadlocks | running but not answering | restart |
-| api: Memory leak | API eats RAM | killed by the OOM killer | raise memory limit + restart |
+| api: Leak memory | API eats RAM | killed by the OOM killer | raise memory limit + restart |
 | db: Stop | `docker stop` | stopped (and api fails because of it) | start db, then re-check api |
 | web: Freeze | `docker pause` | paused | unpause |
 | web: Break config | a wrong line in nginx config | config differs from the known-good copy | restore config + restart |

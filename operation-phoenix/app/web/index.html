@@ -34,8 +34,18 @@ async function load() {
   try {
     const r = await fetch('/api/products');
     const data = await r.json();
-    document.getElementById('rows').innerHTML = data.products.map(p =>
-      `<tr><td>${p.name}</td><td>${p.price.toFixed(2)}</td><td><button onclick="order(${p.id})">Order</button></td></tr>`).join('');
+    // Built with textContent (not innerHTML): product data is never parsed as HTML.
+    const rows = data.products.map(p => {
+      const tr = document.createElement('tr');
+      for (const text of [p.name, Number(p.price).toFixed(2)]) {
+        const td = document.createElement('td'); td.textContent = text; tr.appendChild(td);
+      }
+      const btn = document.createElement('button');
+      btn.textContent = 'Order'; btn.onclick = () => order(p.id);
+      const td = document.createElement('td'); td.appendChild(btn); tr.appendChild(td);
+      return tr;
+    });
+    document.getElementById('rows').replaceChildren(...rows);
     document.getElementById('src').textContent = 'served from: ' + data.source;
     status.textContent = '● online'; status.style.color = '#15803d';
   } catch (e) {

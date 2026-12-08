@@ -298,3 +298,49 @@ def test_watchdog_detects_topology_drift_while_healthy(tmp_path):
     d.add("phoenix-api", networks=["phoenix-frontend"])      # healthy probe, but backend missing
     eng.tick()
     assert opened == [("api", "watchdog:topology", Cause.NETWORK_DETACHED)]
+
+
+# ------------------------------------------------------- audit fixes (AUDIT.md)
+def test_disk_usage_is_portable_and_sane(tmp_path):
+    """H5: disk_usage must work on every OS (os.statvfs does not exist on Windows)."""
+    from phoenix.diagnose import disk_usage
+    used = disk_usage(str(tmp_path))
+    assert 0.0 <= used <= 1.0
+
+
+def test_incidents_endpoint_snapshots_under_lock(tmp_path):
+    """L2: GET /incidents must not iterate engine.active while another thread changes it."""
+    from phoenix.models import Incident
+    from phoenix.server import create_app
+    eng, _ = make(tmp_path)
+
+    class ProbeDict(dict):
+        def values(self):
+            assert eng.lock.locked(), "engine.active read without the lock"
+            return super().values()
+
+    eng.active = ProbeDict(api=Incident(id="INC-x", service="api", source="test", first_seen=0))
+    resp = create_app(eng).test_client().get("/incidents")
+    assert resp.status_code == 200
+    assert [i["id"] for i in resp.get_json()["active"]] == ["INC-x"]
+
+
+def test_unwritable_reports_dir_does_not_break_the_loop(tmp_path):
+    """L3: a report that cannot be written is logged; the incident still closes."""
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("x")                        # makedirs() on a file path fails
+    eng, d = make(tmp_path, reports_dir=str(blocker / "reports"))
+    d.add("phoenix-api", status="exited", exit_code=1, networks=["phoenix-frontend", "phoenix-backend"])
+    inc = run(eng, "api")
+    assert inc.state == State.RESOLVED
+    assert "api" not in eng.active and eng.history[0] is inc
+
+
+def test_unknown_playbook_step_is_rejected(tmp_path):
+    """L1 (dead code removed): prune_images is still handled, unknown steps still raise."""
+    eng, d = make(tmp_path)
+    spec = eng.s.services["api"]
+    diag = diagnose(spec, eng.s, d, eng.probe)
+    assert playbooks.execute("prune_images", spec, diag, d) == "prune_images"
+    with pytest.raises(ValueError):
+        playbooks.execute("no-such-step", spec, diag, d)

@@ -60,10 +60,12 @@ def create_app(engine: Engine) -> Flask:
 
     @app.get("/incidents")
     def incidents():
-        return jsonify(
-            active=[i.to_dict() for i in {id(v): v for v in engine.active.values()}.values()],
-            recent=[i.to_dict() for i in list(engine.history)[:50]],
-        )
+        # Copy under the engine lock: incident threads add and remove entries
+        # concurrently, and iterating a dict/deque while it changes raises.
+        with engine.lock:
+            active = list({id(v): v for v in engine.active.values()}.values())
+            recent = list(engine.history)[:50]
+        return jsonify(active=[i.to_dict() for i in active], recent=[i.to_dict() for i in recent])
 
     @app.get("/incidents/<incident_id>")
     def incident(incident_id):

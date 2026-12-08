@@ -75,6 +75,4 @@ def execute(step: str, spec: ServiceSpec, diag: Diagnosis, docker) -> str:
     if step == "restore_config_and_restart":
         shutil.copyfile(spec.config_baseline, spec.config_managed)
         return f"restored {spec.config_managed} from baseline; {docker.restart(c)}"
-    if step == "prune_images":
-        return docker.prune_images()
     raise ValueError(f"unknown playbook step {step}")

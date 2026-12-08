@@ -17,7 +17,7 @@ cheapest-to-confirm explanation wins:
 from __future__ import annotations
 
 import hashlib
-import os
+import shutil
 
 from .config import ServiceSpec, Settings
 from .models import Cause, Diagnosis
@@ -96,7 +96,10 @@ def diagnose(spec: ServiceSpec, settings: Settings, docker, probe_fn=probe) -> D
 
 
 def disk_usage(path: str) -> float:
-    st = os.statvfs(path)
-    total = st.f_blocks * st.f_frsize
-    free = st.f_bavail * st.f_frsize
-    return 0.0 if total == 0 else 1 - free / total
+    """Used fraction of the filesystem holding *path* (0.0 - 1.0).
+
+    shutil.disk_usage works on Linux, macOS and Windows (os.statvfs is POSIX-only).
+    "free" is the space available to unprivileged users, like df's "Avail".
+    """
+    du = shutil.disk_usage(path)
+    return 0.0 if du.total == 0 else 1 - du.free / du.total

@@ -240,7 +240,14 @@ class Engine:
             self._notify(f"[Operation Phoenix] {note}")
         if inc.state == State.RESOLVED:
             self.baseline_all()  # refresh known-good specs (e.g. a raised memory limit)
-        paths = report.write(inc, self.s.reports_dir)
+        try:
+            paths = report.write(inc, self.s.reports_dir)
+        except OSError as exc:
+            # e.g. reports/ not writable by uid 10002 (scripts/init.sh not run).
+            # The incident is still available from GET /incidents.
+            log.error("incident %s %s: could not write report to %s: %s",
+                      inc.id, inc.state.value, self.s.reports_dir, exc)
+            return
         log.info("incident %s %s (mttr=%s) report=%s", inc.id, inc.state.value, inc.mttr, paths[1])
 
     # ---------------------------------------------------------------- watchdog

@@ -1,0 +1,174 @@
+[
+  {
+    "scenario": "S1 API process killed (SIGKILL)",
+    "service": "api",
+    "injected_rc": 0,
+    "id": "INC-20261208-141108-api",
+    "source": "watchdog",
+    "cause": "container_crashed",
+    "state": "resolved",
+    "actions": [
+      "api:start (ok)"
+    ],
+    "mttd": 2.01,
+    "mttr": 3.21,
+    "downtime": 5.22,
+    "wall_clock": 7.2,
+    "notes": []
+  },
+  {
+    "scenario": "S2 Database container stopped",
+    "service": "db",
+    "injected_rc": 0,
+    "id": "INC-20261208-141118-db",
+    "source": "watchdog",
+    "cause": "container_crashed",
+    "state": "resolved",
+    "actions": [
+      "db:start (ok)"
+    ],
+    "mttd": 2.02,
+    "mttr": 3.17,
+    "downtime": 5.18,
+    "wall_clock": 7.2,
+    "notes": []
+  },
+  {
+    "scenario": "S3 API deadlock / hang",
+    "service": "api",
+    "injected_rc": 0,
+    "id": "INC-20261208-141132-api",
+    "source": "watchdog",
+    "cause": "unresponsive",
+    "state": "resolved",
+    "actions": [
+      "api:restart (ok)"
+    ],
+    "mttd": 4.02,
+    "mttr": 7.41,
+    "downtime": 11.43,
+    "wall_clock": 15.4,
+    "notes": []
+  },
+  {
+    "scenario": "S4 API memory leak -> OOM kill",
+    "service": "api",
+    "injected_rc": 0,
+    "id": "INC-20261208-141146-api",
+    "source": "watchdog",
+    "cause": "container_oom",
+    "state": "resolved",
+    "actions": [
+      "api:raise_memory_and_restart (ok)"
+    ],
+    "mttd": 2.01,
+    "mttr": 3.23,
+    "downtime": 5.24,
+    "wall_clock": 7.4,
+    "notes": []
+  },
+  {
+    "scenario": "S5 Web container paused (frozen)",
+    "service": "web",
+    "injected_rc": 0,
+    "id": "INC-20261208-141200-web",
+    "source": "watchdog",
+    "cause": "container_paused",
+    "state": "resolved",
+    "actions": [
+      "web:unpause (ok)"
+    ],
+    "mttd": 4.02,
+    "mttr": 2.05,
+    "downtime": 6.07,
+    "wall_clock": 9.1,
+    "notes": []
+  },
+  {
+    "scenario": "S6 API detached from backend network",
+    "service": "api",
+    "injected_rc": 0,
+    "id": "INC-20261208-141206-api",
+    "source": "watchdog:topology",
+    "cause": "network_detached",
+    "state": "resolved",
+    "actions": [
+      "api:reconnect_networks (ok)"
+    ],
+    "mttd": 0.0,
+    "mttr": 2.04,
+    "downtime": 0.0,
+    "wall_clock": 3.1,
+    "notes": []
+  },
+  {
+    "scenario": "S7 Web config drift (latent fault)",
+    "service": "web",
+    "injected_rc": 0,
+    "id": "INC-20261208-141213-web",
+    "source": "watchdog:drift",
+    "cause": "config_drift",
+    "state": "resolved",
+    "actions": [
+      "web:restore_config_and_restart (ok)"
+    ],
+    "mttd": 0.0,
+    "mttr": 13.31,
+    "downtime": 0.0,
+    "wall_clock": 15.1,
+    "notes": []
+  },
+  {
+    "scenario": "S8 Bad config deployed + web restarted",
+    "service": "web",
+    "injected_rc": 0,
+    "id": "INC-20261208-141235-web",
+    "source": "watchdog",
+    "cause": "config_drift",
+    "state": "resolved",
+    "actions": [
+      "web:restore_config_and_restart (ok)"
+    ],
+    "mttd": 2.02,
+    "mttr": 3.18,
+    "downtime": 5.19,
+    "wall_clock": 8.4,
+    "notes": []
+  },
+  {
+    "scenario": "S9 API container deleted (docker rm -f)",
+    "service": "api",
+    "injected_rc": 0,
+    "id": "INC-20261208-141245-api",
+    "source": "watchdog",
+    "cause": "container_missing",
+    "state": "resolved",
+    "actions": [
+      "api:recreate (ok)"
+    ],
+    "mttd": 2.02,
+    "mttr": 3.21,
+    "downtime": 5.23,
+    "wall_clock": 7.2,
+    "notes": []
+  },
+  {
+    "scenario": "S10 Alertmanager webhook (db down)",
+    "service": "db",
+    "webhook_response": {
+      "opened": [
+        "INC-20261208-141253-db"
+      ]
+    },
+    "id": "INC-20261208-141253-db",
+    "source": "alertmanager:ServiceProbeFailed",
+    "cause": "container_crashed",
+    "state": "resolved",
+    "actions": [
+      "db:start"
+    ],
+    "mttd": 0.16,
+    "mttr": 3.19,
+    "downtime": 3.35
+  }
+]

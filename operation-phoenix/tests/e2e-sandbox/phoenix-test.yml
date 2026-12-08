@@ -1,0 +1,22 @@
+watchdog: { interval_seconds: 2, failure_threshold: 2 }
+verification: { successes_required: 3, interval_seconds: 1, timeout_seconds: 30 }
+escalation: { max_attempts: 3, flap_window_seconds: 60, flap_limit: 5 }
+host: { disk_path: /, disk_threshold: 0.99 }
+reports_dir: /reports
+services:
+  - name: web
+    container: phoenix-web
+    probe: { type: http, url: "http://web:8080/healthz", timeout: 2 }
+    depends_on: [api]
+    networks: [phoenix-frontend]
+    config: { managed: /phoenix/managed/web/default.conf, baseline: /phoenix/baseline/web/default.conf }
+  - name: api
+    container: phoenix-api
+    probe: { type: http, url: "http://api:8000/ready", timeout: 2 }
+    depends_on: [db]
+    networks: [phoenix-frontend, phoenix-backend]
+    max_memory_mb: 256
+  - name: db
+    container: phoenix-db
+    probe: { type: tcp, host: db, port: 5432, timeout: 2 }
+    networks: [phoenix-backend]

@@ -92,6 +92,7 @@ cmd_status() {
   say "Containers"
   docker compose ps --format 'table {{.Name}}\t{{.State}}\t{{.Health}}\t{{.Ports}}'
   say "Live resource usage (docker stats)"
+  # shellcheck disable=SC2046  # one argument per container id, on purpose
   docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}' \
     $(docker compose ps -q) 2>/dev/null || true
   say "Backup VM (KVM)"

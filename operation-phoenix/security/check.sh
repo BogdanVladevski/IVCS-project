@@ -4,8 +4,8 @@
 #  Reads the live settings with `docker inspect` and `virsh`, nothing is changed.
 #    ./security/check.sh
 # =============================================================================
-set -uo pipefail
-cd "$(dirname "$0")/.."
+set -u   # no pipefail: "cmd | grep -q" would then fail at random (SIGPIPE)
+cd "$(dirname "$0")/.." || exit 1
 pass=0; warn=0; fail=0
 ok()   { printf '  \e[32mPASS\e[0m  %s\n' "$*"; pass=$((pass+1)); }
 wn()   { printf '  \e[33mWARN\e[0m  %s\n' "$*"; warn=$((warn+1)); }

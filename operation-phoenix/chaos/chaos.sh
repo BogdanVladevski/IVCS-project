@@ -8,7 +8,14 @@
 #   ./chaos/chaos.sh all           run every scenario in sequence (rehearsal)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-TOKEN=$(grep -E '^CHAOS_TOKEN=' .env | cut -d= -f2)
+for tool in docker curl jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "'$tool' is required (Windows: winget install jqlang.jq, Linux: sudo apt install $tool)"; exit 1; }
+done
+[ -f .env ] || { echo "no .env: run ./scripts/init.sh first"; exit 1; }
+# jq for Windows ends output lines with CRLF; strip the CR so string comparisons work.
+jq() { command jq "$@" | tr -d '\r'; }
+TOKEN=$(grep -E '^CHAOS_TOKEN=' .env | cut -d= -f2 | tr -d '
+')
 R=http://127.0.0.1:9095
 
 api_chaos() {
@@ -29,6 +36,18 @@ declare -A DESC=(
 )
 ORDER=(crash db-stop hang oom pause netsplit drift bad-deploy delete cpu)
 
+# Write a broken copy of the web config into the RUNNING config (runtime/web).
+# On the Linux VM that file belongs to the responder (uid 10002), so sudo is
+# needed; on Docker Desktop the bind mount is writable and sudo is not used.
+write_broken_web_conf() {
+  local out=runtime/web/default.conf
+  if [ -w "$out" ]; then
+    sed 's/listen 8080;/listen 8080 broken_by_hand;/' app/web/default.conf | tee "$out" >/dev/null
+  else
+    sed 's/listen 8080;/listen 8080 broken_by_hand;/' app/web/default.conf | sudo tee "$out" >/dev/null
+  fi
+}
+
 inject() {
   case "$1" in
     crash)      docker kill phoenix-api ;;
@@ -37,9 +56,9 @@ inject() {
     oom)        api_chaos leak ;;
     pause)      docker pause phoenix-web ;;
     netsplit)   docker network disconnect phoenix-backend phoenix-api ;;
-    drift)      sed 's/listen 8080;/listen 8080 broken_by_hand;/' app/web/default.conf | sudo tee runtime/web/default.conf >/dev/null ;;
+    drift)      write_broken_web_conf ;;
     bad-deploy) docker stop -t 2 phoenix-web
-                sed 's/listen 8080;/listen 8080 broken_by_hand;/' app/web/default.conf | sudo tee runtime/web/default.conf >/dev/null
+                write_broken_web_conf
                 docker start phoenix-web || true ;;
     delete)     docker rm -f phoenix-api ;;
     cpu)        api_chaos "cpu?seconds=60" ;;

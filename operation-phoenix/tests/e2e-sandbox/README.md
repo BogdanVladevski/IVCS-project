@@ -17,3 +17,11 @@ networks, memory limits, read-only root FS, dropped capabilities) mirrors
 Results: `results/results.json` (10/10 scenarios recovered automatically) and
 one post-incident report per scenario in `results/incident-reports/`.
 In the full stack (inside the VM) run `./chaos/chaos.sh all` and `./scripts/verify.sh`.
+
+> **Superseded numbers.** The timings in `results/` come from this sandbox: a faster
+> test config (`phoenix-test.yml`: watchdog every 2 s, verify every 1 s) and stand-ins
+> for NGINX and Postgres. The numbers measured with the real images and the shipped
+> `responder/phoenix.yml` are in [`docs/RESULTS.md`](../../docs/RESULTS.md); use those
+> in the presentation. This folder is kept as the record of the first end-to-end test.
+> `up.sh` now builds its own images, and it refuses to run while the full stack is up
+> (same container names and port).

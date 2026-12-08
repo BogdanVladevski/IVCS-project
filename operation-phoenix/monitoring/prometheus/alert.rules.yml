@@ -1,0 +1,75 @@
+groups:
+  # Alerts with action="auto-recover" are routed to the Phoenix Responder.
+  - name: phoenix-availability
+    rules:
+      - alert: ServiceProbeFailed
+        expr: probe_success == 0
+        for: 10s
+        labels: { severity: critical, action: auto-recover }
+        annotations:
+          summary: "{{ $labels.service }} is failing its black-box probe"
+          description: "Probe {{ $labels.instance }} has failed for more than 10 seconds."
+
+      - alert: ContainerOOMKilled
+        # cAdvisor labels containers by name; derive the service label the responder expects
+        expr: label_replace(increase(container_oom_events_total{name=~"phoenix-.*"}[1m]) > 0, "service", "$1", "name", "phoenix-(.*)")
+        labels: { severity: critical, action: auto-recover }
+        annotations:
+          summary: "{{ $labels.name }} was OOM-killed"
+
+      - alert: HostDiskPressure
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!="rootfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="rootfs"}) > 0.90
+        for: 1m
+        labels: { severity: critical, action: auto-recover, service: host }
+        annotations:
+          summary: "VM root filesystem is {{ $value | humanizePercentage }} full"
+
+  # Early warnings: humans are told, nothing is changed automatically.
+  - name: phoenix-early-warning
+    rules:
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          container_memory_working_set_bytes{name=~"phoenix-.*"}
+            / on (name) (container_spec_memory_limit_bytes{name=~"phoenix-.*"} > 0) > 0.85
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.name }} uses {{ $value | humanizePercentage }} of its memory limit (OOM risk)"
+
+      - alert: ApiHighErrorRate
+        expr: |
+          sum(rate(phoenix_api_requests_total{status=~"5.."}[1m]))
+            / clamp_min(sum(rate(phoenix_api_requests_total[1m])), 1e-9) > 0.05
+        for: 1m
+        labels: { severity: warning, service: api }
+        annotations:
+          summary: "API 5xx error rate above 5%"
+
+      - alert: ApiHighLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(phoenix_api_request_seconds_bucket[1m]))) > 1
+        for: 1m
+        labels: { severity: warning, service: api }
+        annotations:
+          summary: "API p95 latency above 1s"
+
+  # Watching the watcher.
+  - name: phoenix-meta
+    rules:
+      - alert: ResponderDown
+        expr: up{job="responder"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "Phoenix Responder is down: automatic recovery is OFF"
+
+      - alert: IncidentEscalated
+        expr: increase(phoenix_incident_outcomes_total{outcome="escalated"}[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Automatic recovery of {{ $labels.service }} failed; human action needed"
+
+      - alert: ServiceFlapping
+        expr: increase(phoenix_incidents_total[10m]) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} had 3+ incidents in 10 minutes ({{ $labels.cause }}): fix the root cause"

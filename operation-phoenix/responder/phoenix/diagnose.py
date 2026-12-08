@@ -1,0 +1,102 @@
+"""Diagnosis: turn raw signals into a root cause.
+
+The order of the checks matters. We go from "is the container even there?"
+down to "is something it depends on broken?", so the most specific and
+cheapest-to-confirm explanation wins:
+
+  1. missing            -> CONTAINER_MISSING
+  2. paused             -> CONTAINER_PAUSED
+  3. OOMKilled          -> CONTAINER_OOM
+  4. config drift       -> CONFIG_DRIFT   (checked before crash: drift explains crashes)
+  5. restart loop       -> CRASH_LOOP
+  6. exited (code 0/!0) -> CONTAINER_STOPPED / CONTAINER_CRASHED
+  7. missing network    -> NETWORK_DETACHED
+  8. dependency down    -> DEPENDENCY_DOWN (target = the dependency)
+  9. otherwise          -> UNRESPONSIVE (running, but not answering)
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+
+from .config import ServiceSpec, Settings
+from .models import Cause, Diagnosis
+from .probes import probe
+
+
+def sha256(path: str) -> str | None:
+    try:
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def config_drift(spec: ServiceSpec) -> dict | None:
+    if not (spec.config_managed and spec.config_baseline):
+        return None
+    running, baseline = sha256(spec.config_managed), sha256(spec.config_baseline)
+    if baseline and running != baseline:
+        return {"managed": spec.config_managed, "running_sha256": running, "baseline_sha256": baseline}
+    return None
+
+
+def diagnose(spec: ServiceSpec, settings: Settings, docker, probe_fn=probe) -> Diagnosis:
+    st = docker.state(spec.container)
+    ev = {
+        "container": spec.container,
+        "status": st.status,
+        "exit_code": st.exit_code,
+        "oom_killed": st.oom_killed,
+        "health": st.health,
+        "restart_count": st.restart_count,
+        "networks": st.networks,
+        "log_tail": st.log_tail[-800:],
+    }
+
+    if not st.exists:
+        return Diagnosis(Cause.CONTAINER_MISSING, f"{spec.container} does not exist", spec.name, ev)
+    if st.status == "paused":
+        return Diagnosis(Cause.CONTAINER_PAUSED, f"{spec.container} is paused", spec.name, ev)
+    if st.oom_killed:
+        return Diagnosis(Cause.CONTAINER_OOM,
+                         f"{spec.container} was killed by the OOM killer (limit {st.memory_limit // 2**20} MiB)",
+                         spec.name, {**ev, "memory_limit": st.memory_limit})
+
+    drift = config_drift(spec)
+    if drift:
+        return Diagnosis(Cause.CONFIG_DRIFT, f"running config of {spec.name} differs from baseline",
+                         spec.name, {**ev, **drift})
+
+    if st.status == "restarting":
+        return Diagnosis(Cause.CRASH_LOOP, f"{spec.container} is crash-looping ({st.restart_count} restarts)",
+                         spec.name, ev)
+    if st.status in ("exited", "dead", "created"):
+        if st.exit_code == 0:
+            return Diagnosis(Cause.CONTAINER_STOPPED, f"{spec.container} was stopped (exit 0)", spec.name, ev)
+        return Diagnosis(Cause.CONTAINER_CRASHED, f"{spec.container} crashed (exit {st.exit_code})", spec.name, ev)
+
+    missing = [n for n in spec.networks if n not in st.networks]
+    if missing:
+        return Diagnosis(Cause.NETWORK_DETACHED, f"{spec.container} is not attached to {', '.join(missing)}",
+                         spec.name, {**ev, "missing_networks": missing})
+
+    for dep in spec.depends_on:
+        dspec = settings.services.get(dep)
+        if dspec is None:
+            continue
+        res = probe_fn(dspec.probe)
+        if not res.ok:
+            return Diagnosis(Cause.DEPENDENCY_DOWN, f"{spec.name} is failing because dependency {dep} is down "
+                             f"({res.detail})", dep, {**ev, "dependency": dep, "dependency_probe": res.detail})
+
+    res = probe_fn(spec.probe)
+    return Diagnosis(Cause.UNRESPONSIVE, f"{spec.container} is running but not answering ({res.detail})",
+                     spec.name, {**ev, "probe": res.detail})
+
+
+def disk_usage(path: str) -> float:
+    st = os.statvfs(path)
+    total = st.f_blocks * st.f_frsize
+    free = st.f_bavail * st.f_frsize
+    return 0.0 if total == 0 else 1 - free / total

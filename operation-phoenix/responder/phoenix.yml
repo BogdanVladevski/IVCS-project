@@ -1,0 +1,51 @@
+# Operation Phoenix responder configuration (docker-compose deployment).
+# Hostnames (web, api, db, cache) are Docker DNS names on the compose networks.
+
+watchdog:
+  interval_seconds: 5        # how often every service is probed
+  failure_threshold: 2       # consecutive failed probes before an incident opens
+
+verification:
+  successes_required: 3      # consecutive healthy probes = "recovered"
+  interval_seconds: 2
+  timeout_seconds: 60
+
+escalation:
+  max_attempts: 3            # rungs of the recovery ladder before a human is paged
+  flap_window_seconds: 600   # 3 incidents for one service in 10 min = flapping
+  flap_limit: 3
+  notify_webhook: ""         # e.g. a Slack/Teams/Discord incoming webhook
+
+host:
+  disk_path: /hostfs         # host root, mounted read-only into the responder
+  disk_threshold: 0.90
+
+reports_dir: /reports
+
+services:
+  - name: web
+    container: phoenix-web
+    probe: { type: http, url: "http://web:8080/healthz", timeout: 3 }
+    depends_on: [api]
+    networks: [phoenix-frontend]
+    config:
+      managed: /phoenix/managed/web/default.conf     # = ./runtime/web/default.conf on the host
+      baseline: /phoenix/baseline/web/default.conf   # = ./app/web/default.conf (read-only)
+
+  - name: api
+    container: phoenix-api
+    # readiness, not liveness: the API is only "up" if it can reach db and cache
+    probe: { type: http, url: "http://api:8000/ready", timeout: 3 }
+    depends_on: [db, cache]
+    networks: [phoenix-frontend, phoenix-backend]
+    max_memory_mb: 512
+
+  - name: db
+    container: phoenix-db
+    probe: { type: tcp, host: db, port: 5432, timeout: 2 }
+    networks: [phoenix-backend]
+
+  - name: cache
+    container: phoenix-cache
+    probe: { type: tcp, host: cache, port: 6379, timeout: 2 }
+    networks: [phoenix-backend]

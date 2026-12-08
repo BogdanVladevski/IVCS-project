@@ -50,6 +50,8 @@ class Engine:
         self.lock = threading.Lock()
         self._stop = threading.Event()
         self.started = time.time()
+        self.last_tick = self.started          # watchdog liveness, exposed by GET /health
+        self._baselined = False
         self.seen_healthy: set[str] = set()
 
     # ---------------------------------------------------------------- intake
@@ -304,13 +306,23 @@ class Engine:
             self.open_incident("host", "watchdog", hint=Cause.DISK_PRESSURE)
 
     def run_forever(self) -> None:
-        self.baseline_all()
+        # Nothing in here may escape: if this thread dies, detection stops while
+        # the HTTP API still looks alive. Typical cause: the socket proxy is not
+        # accepting connections yet right after a reboot / "compose restart".
         while not self._stop.is_set():
             try:
+                if not self._baselined:
+                    self.baseline_all()
+                    self._baselined = True
                 self.tick()
             except Exception:  # noqa: BLE001
-                log.exception("watchdog tick failed")
+                log.exception("watchdog pass failed; retrying in %ss", self.s.watch_interval)
+            self.last_tick = time.time()
             self._stop.wait(self.s.watch_interval)
+
+    def watchdog_alive(self) -> bool:
+        """False if the watchdog loop has not completed a pass for 3 intervals (min 30 s)."""
+        return time.time() - self.last_tick < max(30.0, 3 * self.s.watch_interval)
 
     def stop(self) -> None:
         self._stop.set()

@@ -81,6 +81,10 @@ def create_app(engine: Engine) -> Flask:
 
     @app.get("/health")
     def health():
+        # Unhealthy (503) if the watchdog thread is stuck or dead: the Docker
+        # HEALTHCHECK then marks the responder unhealthy instead of hiding it.
+        if not engine.watchdog_alive():
+            return jsonify(status="watchdog stalled", last_tick=engine.last_tick), 503
         return jsonify(status="alive", active_incidents=len(engine.active))
 
     return app

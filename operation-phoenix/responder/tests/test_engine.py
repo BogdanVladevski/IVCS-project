@@ -413,3 +413,36 @@ def test_startup_grace_expires(tmp_path):
     d.add("phoenix-web", status="exited", exit_code=1, networks=["phoenix-frontend"])
     eng.tick(); eng.tick()
     assert opened == ["web"]
+
+
+def test_watchdog_survives_docker_api_unavailable_at_startup(tmp_path):
+    """Found live: baseline_all() raised (socket proxy not ready) outside the try,
+    killing the watchdog thread while /health still said 'alive'."""
+    import threading
+    eng, d = make(tmp_path, watch_interval=0.01)
+    real_state, failures = d.state, {"n": 3}
+
+    def flaky_state(name, log_lines=20):
+        if failures["n"] > 0:
+            failures["n"] -= 1
+            raise ConnectionError("socket-proxy: connection refused")
+        return real_state(name, log_lines)
+    d.state = flaky_state
+    t = threading.Thread(target=eng.run_forever, daemon=True)
+    t.start()
+    import time as _t
+    deadline = _t.time() + 2
+    while not eng._baselined and _t.time() < deadline:
+        _t.sleep(0.01)
+    eng.stop(); t.join(1)
+    assert eng._baselined                 # it retried and got there
+    assert eng.watchdog_alive()
+
+
+def test_health_reports_stalled_watchdog(tmp_path):
+    from phoenix.server import create_app
+    eng, _ = make(tmp_path)
+    client = create_app(eng).test_client()
+    assert client.get("/health").status_code == 200
+    eng.last_tick -= 3600                 # no watchdog pass for an hour
+    assert client.get("/health").status_code == 503

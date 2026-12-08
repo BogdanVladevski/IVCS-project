@@ -4,12 +4,14 @@
 # =============================================================================
 name: phoenix
 
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }     # log rotation prevents disk exhaustion
+
 x-hardening: &hardening
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
-  logging:
-    driver: json-file
-    options: { max-size: "10m", max-file: "3" }   # log rotation prevents disk exhaustion
+  logging: *logging
 
 services:
   # ---------------------------------------------------------------- business tier
@@ -58,6 +60,7 @@ services:
   db:
     image: postgres:16-alpine
     container_name: phoenix-db
+    logging: *logging
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -80,6 +83,10 @@ services:
     container_name: phoenix-cache
     <<: *hardening
     restart: unless-stopped
+    # Run as the image's own redis user. As root, the entrypoint would switch
+    # users with setpriv, which needs CAP_SETUID/SETGID, and cap_drop: ALL
+    # removes them (the container would exit 127 and block api + web).
+    user: "999:1000"
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     read_only: true
     healthcheck:
@@ -96,6 +103,7 @@ services:
     # only the Engine API endpoint groups enabled below.
     image: tecnativa/docker-socket-proxy:0.3
     container_name: phoenix-socket-proxy
+    logging: *logging
     restart: unless-stopped
     environment:
       CONTAINERS: 1
@@ -121,7 +129,7 @@ services:
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
       PHOENIX_NOTIFY_WEBHOOK: ${PHOENIX_NOTIFY_WEBHOOK:-}
-    ports: ["9095:9095"]
+    ports: ["${PHOENIX_BIND:-0.0.0.0}:9095:9095"]
     volumes:
       - ./reports:/reports
       - ./runtime/web:/phoenix/managed/web
@@ -135,12 +143,12 @@ services:
   prometheus:
     image: prom/prometheus:v3.5.0
     container_name: phoenix-prometheus
+    logging: *logging
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
-      - --web.enable-lifecycle
-    ports: ["9090:9090"]
+    ports: ["${PHOENIX_BIND:-0.0.0.0}:9090:9090"]
     volumes:
       - ./monitoring/prometheus:/etc/prometheus:ro
       - promdata:/prometheus
@@ -149,8 +157,9 @@ services:
   alertmanager:
     image: prom/alertmanager:v0.28.1
     container_name: phoenix-alertmanager
+    logging: *logging
     restart: unless-stopped
-    ports: ["9093:9093"]
+    ports: ["${PHOENIX_BIND:-0.0.0.0}:9093:9093"]
     volumes:
       - ./monitoring/alertmanager:/etc/alertmanager:ro
     networks: [phoenix-monitoring]
@@ -158,6 +167,7 @@ services:
   blackbox:
     image: prom/blackbox-exporter:v0.27.0
     container_name: phoenix-blackbox
+    logging: *logging
     restart: unless-stopped
     command: ["--config.file=/etc/blackbox/blackbox.yml"]
     volumes:
@@ -167,6 +177,7 @@ services:
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.52.1
     container_name: phoenix-cadvisor
+    logging: *logging
     restart: unless-stopped
     privileged: true                            # needs cgroup + device access (documented risk)
     devices: ["/dev/kmsg"]
@@ -180,6 +191,7 @@ services:
   node-exporter:
     image: prom/node-exporter:v1.9.1
     container_name: phoenix-node-exporter
+    logging: *logging
     restart: unless-stopped
     command: ["--path.rootfs=/host"]
     pid: host
@@ -190,11 +202,12 @@ services:
   grafana:
     image: grafana/grafana:12.1.0
     container_name: phoenix-grafana
+    logging: *logging
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
-    ports: ["3000:3000"]
+    ports: ["${PHOENIX_BIND:-0.0.0.0}:3000:3000"]
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro

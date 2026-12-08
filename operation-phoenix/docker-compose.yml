@@ -1,6 +1,7 @@
 # =============================================================================
-#  Operation Phoenix - resilient small-business IT environment
-#  Runs inside an Ubuntu Server VM (VirtualBox). Start with:  ./scripts/init.sh
+#  Operation Phoenix - a small IT services company that heals itself
+#  5 containers. Start everything with:  ./phoenix.sh up
+#  Control Room: http://localhost:9095     Shop: http://localhost:8080
 # =============================================================================
 name: phoenix
 
@@ -9,23 +10,23 @@ x-logging: &logging
   options: { max-size: "10m", max-file: "3" }     # log rotation prevents disk exhaustion
 
 x-hardening: &hardening
-  security_opt: ["no-new-privileges:true"]
-  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]        # no setuid tricks inside the container
+  cap_drop: [ALL]                                  # no Linux capabilities at all
   logging: *logging
 
 services:
-  # ---------------------------------------------------------------- business tier
+  # ---------------------------------------------------------------- the shop
   web:
     build: ./app/web
-    image: phoenix/web:1.0.0
+    image: phoenix/web:2.0.0
     container_name: phoenix-web
     <<: *hardening
-    restart: unless-stopped                     # Tier 0: Docker restarts it on exit
+    restart: unless-stopped
     read_only: true
     tmpfs: ["/tmp", "/var/cache/nginx"]
-    ports: ["8080:8080"]
+    ports: ["${PHOENIX_BIND:-127.0.0.1}:8080:8080"]
     volumes:
-      - ./runtime/web:/etc/nginx/conf.d:ro      # running config (drift target)
+      - ./runtime/web:/etc/nginx/conf.d:ro      # running config (the responder watches it for drift)
     depends_on:
       api: { condition: service_healthy }
     networks: [phoenix-frontend]
@@ -34,26 +35,23 @@ services:
 
   api:
     build: ./app/api
-    image: phoenix/api:1.0.0
+    image: phoenix/api:2.0.0
     container_name: phoenix-api
     <<: *hardening
-    # The business-critical API is deliberately NOT blindly restarted by Docker:
-    # every failure goes through the responder so it is diagnosed (OOM vs crash
-    # vs hang) and reported. Set API_RESTART_POLICY=unless-stopped to compare.
+    # Docker does NOT restart the API by itself: every failure goes through the
+    # responder, so it is diagnosed (crash vs OOM vs hang) and reported.
     restart: ${API_RESTART_POLICY:-no}
     read_only: true
     tmpfs: ["/tmp"]
     environment:
-      APP_VERSION: "1.0.0"
-      DATABASE_URL: postgresql://phoenix:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/phoenix
-      REDIS_URL: redis://cache:6379/0
+      APP_VERSION: "2.0.0"
+      DATABASE_URL: postgresql://phoenix:${POSTGRES_PASSWORD:?run ./phoenix.sh up (creates .env)}@db:5432/phoenix
       CHAOS_ENABLED: ${CHAOS_ENABLED:-true}
-      CHAOS_TOKEN: ${CHAOS_TOKEN:?set CHAOS_TOKEN in .env}
+      CHAOS_TOKEN: ${CHAOS_TOKEN:?run ./phoenix.sh up (creates .env)}
     depends_on:
       db: { condition: service_healthy }
-      cache: { condition: service_healthy }
     networks: [phoenix-frontend, phoenix-backend]
-    mem_limit: 256m                             # small on purpose: OOM scenario
+    mem_limit: 256m                             # small on purpose: memory-leak scenario
     memswap_limit: 256m
     cpus: 1.0
 
@@ -68,43 +66,26 @@ services:
       POSTGRES_USER: phoenix
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - pgdata:/var/lib/postgresql/data          # named volume: data survives recreation
+      - pgdata:/var/lib/postgresql/data          # named volume: data survives container recreation
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U phoenix -d phoenix"]
-      interval: 10s
+      interval: 5s
       timeout: 3s
       retries: 5
-    networks: [phoenix-backend]                 # not reachable from the host or frontend
+    networks: [phoenix-backend]                 # not reachable from the host or from the web tier
     mem_limit: 512m
 
-  cache:
-    image: redis:7-alpine
-    container_name: phoenix-cache
-    <<: *hardening
-    restart: unless-stopped
-    # Run as the image's own redis user. As root, the entrypoint would switch
-    # users with setpriv, which needs CAP_SETUID/SETGID, and cap_drop: ALL
-    # removes them (the container would exit 127 and block api + web).
-    user: "999:1000"
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
-    read_only: true
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    networks: [phoenix-backend]
-    mem_limit: 96m
-
-  # ---------------------------------------------------------------- automation
+  # ---------------------------------------------------------------- the healer
   socket-proxy:
-    # Least privilege: the responder never sees /var/run/docker.sock directly,
-    # only the Engine API endpoint groups enabled below.
+    # Least privilege: the responder never touches /var/run/docker.sock itself,
+    # only the parts of the Docker API that are switched on below.
     image: tecnativa/docker-socket-proxy:0.3
     container_name: phoenix-socket-proxy
     logging: *logging
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
     environment:
       CONTAINERS: 1
       NETWORKS: 1
@@ -119,108 +100,36 @@ services:
 
   responder:
     build: ./responder
-    image: phoenix/responder:1.0.0
+    image: phoenix/responder:2.0.0
     container_name: phoenix-responder
     <<: *hardening
     restart: unless-stopped                     # the healer must itself be self-healing
     read_only: true
     tmpfs: ["/tmp"]
-    user: "10002:101"                          # group 101 = nginx in the web image
+    # Runs as YOUR user (set by phoenix.sh) so it can write ./reports and
+    # ./runtime/web, plus the host's "libvirt" group so virsh may talk to KVM.
+    user: "${PHOENIX_UID:-10002}:${PHOENIX_GID:-101}"
+    group_add: ["${LIBVIRT_GID:-65534}"]
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       PHOENIX_NOTIFY_WEBHOOK: ${PHOENIX_NOTIFY_WEBHOOK:-}
-    ports: ["${PHOENIX_BIND:-0.0.0.0}:9095:9095"]
+      PHOENIX_DISK_THRESHOLD: ${PHOENIX_DISK_THRESHOLD:-}   # empty = value from phoenix.yml (0.95)
+    ports: ["${PHOENIX_BIND:-127.0.0.1}:9095:9095"]   # the Control Room
     volumes:
-      - ./reports:/reports
-      - ./runtime/web:/phoenix/managed/web
-      - ./app/web/default.conf:/phoenix/baseline/web/default.conf:ro
-      - /:/hostfs:ro                            # read-only, only used for disk usage
+      - ./reports:/reports                                   # incident reports (Markdown + JSON)
+      - ./runtime/web:/phoenix/managed/web                   # running web config
+      - ./app/web/default.conf:/phoenix/baseline/web/default.conf:ro   # known-good copy
+      - ./backups:/phoenix/backups:ro                        # backup status for the Control Room
+      - /var/run/libvirt:/var/run/libvirt                    # KVM: the libvirt socket
     depends_on: [socket-proxy]
-    networks: [phoenix-frontend, phoenix-backend, phoenix-control, phoenix-monitoring]
-    mem_limit: 128m
-
-  # ---------------------------------------------------------------- observability
-  prometheus:
-    image: prom/prometheus:v3.5.0
-    container_name: phoenix-prometheus
-    logging: *logging
-    restart: unless-stopped
-    command:
-      - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.retention.time=7d
-    ports: ["${PHOENIX_BIND:-0.0.0.0}:9090:9090"]
-    volumes:
-      - ./monitoring/prometheus:/etc/prometheus:ro
-      - promdata:/prometheus
-    networks: [phoenix-monitoring, phoenix-frontend, phoenix-backend]
-
-  alertmanager:
-    image: prom/alertmanager:v0.28.1
-    container_name: phoenix-alertmanager
-    logging: *logging
-    restart: unless-stopped
-    ports: ["${PHOENIX_BIND:-0.0.0.0}:9093:9093"]
-    volumes:
-      - ./monitoring/alertmanager:/etc/alertmanager:ro
-    networks: [phoenix-monitoring]
-
-  blackbox:
-    image: prom/blackbox-exporter:v0.27.0
-    container_name: phoenix-blackbox
-    logging: *logging
-    restart: unless-stopped
-    command: ["--config.file=/etc/blackbox/blackbox.yml"]
-    volumes:
-      - ./monitoring/blackbox:/etc/blackbox:ro
-    networks: [phoenix-monitoring, phoenix-frontend, phoenix-backend]
-
-  cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.52.1
-    container_name: phoenix-cadvisor
-    logging: *logging
-    restart: unless-stopped
-    privileged: true                            # needs cgroup + device access (documented risk)
-    devices: ["/dev/kmsg"]
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-    networks: [phoenix-monitoring]
-
-  node-exporter:
-    image: prom/node-exporter:v1.9.1
-    container_name: phoenix-node-exporter
-    logging: *logging
-    restart: unless-stopped
-    command: ["--path.rootfs=/host"]
-    pid: host
-    volumes:
-      - /:/host:ro,rslave
-    networks: [phoenix-monitoring]
-
-  grafana:
-    image: grafana/grafana:12.1.0
-    container_name: phoenix-grafana
-    logging: *logging
-    restart: unless-stopped
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
-      GF_USERS_ALLOW_SIGN_UP: "false"
-    ports: ["${PHOENIX_BIND:-0.0.0.0}:3000:3000"]
-    volumes:
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
-      - grafanadata:/var/lib/grafana
-    networks: [phoenix-monitoring]
+    networks: [phoenix-frontend, phoenix-backend, phoenix-control]
+    mem_limit: 192m
 
 networks:
-  phoenix-frontend:   { name: phoenix-frontend }
-  phoenix-backend:    { name: phoenix-backend, internal: true }   # no route to the internet
-  phoenix-control:    { name: phoenix-control, internal: true }   # responder <-> socket proxy only
-  phoenix-monitoring: { name: phoenix-monitoring }
+  phoenix-frontend: { name: phoenix-frontend }
+  phoenix-backend:  { name: phoenix-backend, internal: true }   # no route to the internet
+  phoenix-control:  { name: phoenix-control, internal: true }   # responder <-> socket proxy only
 
 volumes:
   pgdata:
-  promdata:
-  grafanadata:

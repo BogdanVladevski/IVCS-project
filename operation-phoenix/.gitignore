@@ -1,5 +1,9 @@
+# secrets and machine-specific files: never commit
 .env
+vm/.ssh/
 runtime/
+backups/*
+!backups/.gitkeep
 reports/*
 !reports/.gitkeep
 security/results/
@@ -9,5 +13,3 @@ __pycache__/
 node_modules/
 .DS_Store
 .vscode/
-tests/e2e-sandbox/reports/
-tests/e2e-sandbox/baseline/

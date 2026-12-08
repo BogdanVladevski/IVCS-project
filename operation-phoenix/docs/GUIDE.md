@@ -1,205 +1,242 @@
-# Operation Phoenix: team guide
+# Operation Phoenix: guide
 
-Plain-English guide for the five of us: where everything is, how to run it, and
-what to do when it breaks. The measured numbers are in [RESULTS.md](RESULTS.md),
-and every bug we found and fixed is in [../AUDIT.md](../AUDIT.md).
+How every part works, the commands behind it, and how to defend it in the oral
+exam. For the 12-minute demo script see [../DEMO.md](../DEMO.md); measured
+numbers are in [RESULTS.md](RESULTS.md).
 
-## 1. Repo map
+## 1. Requirements
 
-Owners: **Bogdan** = responder + architecture · **Mila** = `vm/` ·
-**Viktor** = `app/`, `db/`, compose · **Boris** = `monitoring/`, `chaos/`, `tests/` ·
-**Jana** = `k8s/`, `security/`
+| Need | Why |
+|---|---|
+| Ubuntu 24.04 (laptop or desktop) | the demo machine |
+| CPU with virtualization (Intel VT-x / AMD-V) enabled in the BIOS | KVM; check with `ls /dev/kvm` |
+| 8 GB RAM, 15 GB free disk | 5 small containers (~250 MB RAM) + VM (1-2 GB) + images |
+| Internet once | Docker images, Ubuntu cloud image (~600 MB) |
 
-| Path | What it is | Owner |
+`./phoenix.sh install` installs: `docker.io`, `docker-compose-v2`, `qemu-kvm`,
+`libvirt-daemon-system`, `libvirt-clients`, `virtinst`, `cloud-image-utils`,
+`jq`, `curl`, and adds you to the `docker`, `libvirt` and `kvm` groups.
+**Log out and in again** afterwards, otherwise the groups are not active.
+
+## 2. Setup, step by step
+
+```bash
+git clone https://github.com/BogdanVladevski/IVCS-project.git
+cd IVCS-project/operation-phoenix
+./phoenix.sh install            # once, asks for your sudo password
+# log out, log in
+./phoenix.sh up                 # .env with random passwords, build, start, wait until healthy
+./vm/phoenix-vm.sh create       # once, ~3 minutes
+./backup/backup.sh              # first backup
+./backup/install-timer.sh       # backups every 10 minutes from now on
+./phoenix.sh verify             # all PASS
+```
+
+What `./phoenix.sh up` does:
+1. creates `.env` from `.env.example` with random passwords (`chmod 600`),
+   and writes your user id and the `libvirt` group id into it;
+2. copies the known-good nginx config to `runtime/web/` (the copy the website really uses);
+3. `docker compose up -d --build`;
+4. waits until every container reports *healthy*.
+
+## 3. The self-healing loop (Bogdan)
+
+File: `responder/phoenix/engine.py`. Every 2 seconds the **watchdog** checks each service:
+
+| Service | Check |
+|---|---|
+| web | HTTP `GET http://web:8080/healthz` |
+| api | HTTP `GET http://api:8000/ready` (only OK if the database answers too) |
+| db | TCP connection to port 5432 |
+| backup-vm | `virsh qemu-agent-command phoenix-backup '{"execute":"guest-ping"}'`: the OS inside the VM must answer |
+
+Two failed checks in a row open an **incident**, which goes through 5 steps:
+
+1. **Detect**: the watchdog (or a manual trigger).
+2. **Diagnose** (`diagnose.py`): ask Docker / libvirt *why*. The order matters:
+   missing → paused → killed for memory (OOM) → config changed → crash loop →
+   exited → network → a dependency is down → hang. For the VM: missing → shut off → paused → guest not answering.
+3. **Fix** (`playbooks.py`): each cause has a *ladder* of fixes, mildest first:
+
+   | Cause | 1st try | 2nd try |
+   |---|---|---|
+   | crashed / stopped | start | re-create |
+   | paused | unpause | restart |
+   | OOM | raise memory 50 % (max 512 MB) + restart | re-create |
+   | hang | restart | re-create |
+   | missing | re-create from the saved spec | re-create |
+   | config changed | restore the known-good file + restart | re-create |
+   | network detached | reconnect | restart |
+   | VM shut off | `virsh start` | `virsh snapshot-revert` |
+   | VM paused | `virsh resume` | `virsh reset` |
+   | VM not answering | `virsh reset` | `virsh snapshot-revert` |
+   | VM missing | (nothing automatic: a human must run `vm/phoenix-vm.sh create`) | |
+
+4. **Verify**: 3 healthy checks in a row (and Docker's own health must not be
+   *unhealthy*). If not, the next rung of the ladder.
+5. **Report**: `reports/INC-<date>-<service>.md` and `.json`: timeline,
+   evidence, actions, timings. After 3 failed attempts → **escalate** to a human
+   (and optionally a Slack/Teams webhook). A service that breaks 3 times in 10
+   minutes is flagged as **flapping**: automatic healing would hide a real bug.
+
+Safety features worth mentioning:
+- **One incident per service** at a time; if api fails *because* db is down,
+  the api incident waits for the db fix instead of restarting api for nothing.
+- **Startup grace** (90 s): a service that has never been healthy yet is still booting, not broken.
+- The **watchdog watches itself**: if its loop stops, `/health` returns 503 and
+  Docker marks the responder unhealthy.
+- After an escalation, no new incident for the same service for 5 minutes
+  (otherwise it would page the human every 2 seconds).
+
+Useful commands:
+```bash
+./phoenix.sh logs                                    # what the responder sees and does, live
+ls -t reports/ | head                                # newest incident reports
+curl -s localhost:9095/incidents | jq '.recent[0]'   # last incident as JSON
+curl -s localhost:9095/metrics | grep phoenix_       # counters (Prometheus format)
+```
+
+## 4. Containers (Viktor)
+
+`docker-compose.yml` defines 5 containers on 3 networks:
+
+| Network | Members | Note |
 |---|---|---|
-| `README.md` | Project overview, architecture, quick start, results table | Bogdan |
-| `DEMO.md` | 12-minute live demo script + likely questions | Bogdan |
-| `AUDIT.md` | Audit findings, severity, fix and status for each | Bogdan |
-| `docs/GUIDE.md` | This file | Bogdan |
-| `docs/RESULTS.md` | Measured MTTD/MTTR per chaos scenario + security audit summary | Boris |
-| `.env.example` | Template for `.env` (passwords, chaos token, `PHOENIX_BIND`). `.env` itself is git-ignored | Viktor |
-| `.gitignore`, `.gitattributes` | What git ignores; forces LF line endings (Windows-safe shell scripts) | Bogdan |
-| `docker-compose.yml` | The whole stack: 12 services, 4 networks, 3 volumes, hardening | Viktor |
-| `docker-compose.desktop.yml` | Override for Docker Desktop (Windows/macOS): node-exporter mount fix | Viktor |
-| `app/api/app.py` | Phoenix Shop API (Flask + Waitress): health, ready, metrics, products, orders, chaos endpoints | Viktor |
-| `app/api/Dockerfile`, `requirements.txt` | Multi-stage, non-root (uid 10001) API image | Viktor |
-| `app/api/tests/test_app.py` | API input-validation tests | Viktor |
-| `app/web/default.conf` | **Known-good** NGINX config (the responder's baseline) | Viktor |
-| `app/web/index.html` | The shop page | Viktor |
-| `app/web/Dockerfile` | Unprivileged NGINX 1.30 image (uid 101), security-patched at build | Viktor |
-| `db/init.sql` | Tables + seed data: the IT services catalogue | Viktor |
-| `responder/phoenix.yml` | Responder config: services, probes, timings, ladder limits | Bogdan |
-| `responder/phoenix/engine.py` | The closed loop: watchdog, incidents, recover, verify, escalate | Bogdan |
-| `responder/phoenix/diagnose.py` | Root-cause rules (missing → paused → OOM → drift → ... → transient → unresponsive) | Bogdan |
-| `responder/phoenix/playbooks.py` | Escalation ladder: which fix to try for each cause | Bogdan |
-| `responder/phoenix/docker_ops.py` | Every Docker action the responder may take (via the socket proxy) | Bogdan |
-| `responder/phoenix/probes.py` | HTTP/TCP health probes | Bogdan |
-| `responder/phoenix/report.py` | Writes `reports/INC-*.md` and `.json` | Bogdan |
-| `responder/phoenix/server.py` | HTTP API on :9095 (`/alerts`, `/incidents`, `/metrics`, `/health`) | Bogdan |
-| `responder/phoenix/config.py`, `models.py` | Config loader; data types (Incident, Cause, ...) | Bogdan |
-| `responder/tests/test_engine.py` | 36 unit tests with a fake Docker engine | Bogdan |
-| `monitoring/prometheus/prometheus.yml` | Scrape targets (api, responder, cAdvisor, node, blackbox probes) | Boris |
-| `monitoring/prometheus/alert.rules.yml` | Alert rules; `action: auto-recover` alerts go to the responder | Boris |
-| `monitoring/alertmanager/alertmanager.yml` | Routing to the responder webhook + inhibit rules | Boris |
-| `monitoring/blackbox/blackbox.yml` | HTTP/TCP probe modules | Boris |
-| `monitoring/grafana/` | Datasource + "Operation Phoenix" dashboard (provisioned automatically) | Boris |
-| `chaos/chaos.sh` | 10 failure scenarios (`crash`, `db-stop`, `hang`, `oom`, `pause`, `netsplit`, `drift`, `bad-deploy`, `delete`, `cpu`) | Boris |
-| `tests/e2e-sandbox/` | First end-to-end harness (stand-ins, faster config). Superseded numbers; kept as history | Boris |
-| `k8s/*.yaml` | Namespace/config/secret, Postgres StatefulSet + Redis, API + web Deployments, HPA, PDB, NetworkPolicy | Jana |
-| `k8s/phoenix-k8s.sh` | deploy / kill-pod / hang / oom / db-down / bad-release / scale / teardown | Jana |
-| `security/audit.sh` | Docker Bench (CIS), Trivy CVE scan, hardening self-check → `security/results/` | Jana |
-| `security/docker-bench.Dockerfile` | Docker Bench with a current Docker CLI (the official image is too old for Docker 29) | Jana |
-| `vm/create-vm.sh` | Creates the VirtualBox VM (runs on the host: Linux, macOS, Windows Git Bash) | Mila |
-| `vm/provision.sh` | Inside the VM: Docker, Compose, firewall, optional k3s | Mila |
-| `vm/snapshot.sh` | Host: take / list / restore / clone / export the VM (Tier 3) | Mila |
-| `scripts/init.sh` | First start: `.env` with random secrets, runtime config, build + start | Viktor |
-| `scripts/verify.sh` | 18 checks across every layer; exit code 0 = all green | Boris |
-| `runtime/web/default.conf` | **Running** NGINX config (git-ignored; created by init.sh; chaos target) | n/a |
-| `reports/` | Generated incident reports (git-ignored, except `.gitkeep`) | n/a |
+| phoenix-frontend | web, api, responder | normal bridge |
+| phoenix-backend | api, db, responder | `internal: true`: no route to the internet |
+| phoenix-control | responder, socket-proxy | `internal: true`: only for Docker API calls |
 
-## 2. How to run it
+Hardening on every container where the image allows it: `user` (not root),
+`read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `mem_limit`, log rotation.
 
-You need Docker with Compose v2, `bash`, `curl` and `jq`.
+The responder needs the Docker API to heal containers. Giving it
+`/var/run/docker.sock` would be the same as giving it root on the laptop. Instead
+it talks to **socket-proxy**, which only lets through the API groups that are
+switched on (containers, networks, images, build).
 
-### A. Ubuntu VM (the "real" setup, Linux path)
-
-On the host (Mila's part). On Windows, run these in **Git Bash**:
-
+Commands to show (also "not covered in lectures"):
 ```bash
-cd operation-phoenix
-VM_PASS='choose-a-password' ./vm/create-vm.sh "C:/path/to/ubuntu-24.04.x-live-server-amd64.iso"
-#   optional: RAM_MB=4096 CPUS=4  (see the notes below)
-# wait 10-15 min for the unattended install, then copy the project in
-# (without the laptop's .env, runtime/ and reports/):
-tar --exclude=./.env --exclude=./runtime --exclude=./reports --exclude=./security/results -cf - . \
-  | ssh -p 2222 phoenix@127.0.0.1 'mkdir -p operation-phoenix/reports && tar -xf - -C operation-phoenix'
-ssh -p 2222 phoenix@127.0.0.1
+docker compose ps                       # status + health
+docker stats --no-stream                # CPU / memory / processes per container
+docker top phoenix-api                  # processes inside a container
+docker inspect phoenix-api --format '{{.State.OOMKilled}} {{.RestartCount}} {{.HostConfig.Memory}}'
+docker events --filter container=phoenix-api   # live: kill/start/die events while pressing buttons
+docker update --memory 384m --memory-swap 384m phoenix-api   # what the OOM fix does
+docker network inspect phoenix-backend --format '{{.Internal}}'
 ```
 
-Inside the VM:
+## 5. The KVM backup VM (Mila)
 
-```bash
-cd operation-phoenix
-sudo ./vm/provision.sh            # or: sudo WITH_K3S=1 ./vm/provision.sh   (adds Kubernetes)
-exit                              # log out and back in (docker group)
-ssh -p 2222 phoenix@127.0.0.1
-cd operation-phoenix && ./scripts/init.sh && ./scripts/verify.sh
-```
+`vm/phoenix-vm.sh create` builds the VM in these steps:
+1. downloads the official **Ubuntu 24.04 cloud image** to `/var/lib/libvirt/images/` (once);
+2. `qemu-img create -b ...`: a 10 GB **copy-on-write** disk on top of it (the base stays untouched);
+3. **cloud-init** settings (`cloud-localds`): user `phoenix`, our SSH key, no
+   passwords, install `qemu-guest-agent`, create `/backups`;
+4. `virt-install --import`: 2 vCPUs (can go up to 4), 1 GB RAM (can go up to 2 GB);
+5. waits for the guest agent, removes the cloud-init disk, reboots;
+6. takes the snapshot **phoenix-baseline** (with RAM, so a revert comes back running).
 
-Back on the host: `./vm/snapshot.sh take phoenix-baseline`.
+Every command of the script, and the `virsh` command it runs:
 
-Notes for Windows hosts:
-- `VBoxManage` does not need to be on PATH; the scripts find `C:\Program Files\Oracle\VirtualBox`.
-- With Hyper-V / WSL2 / Docker Desktop enabled, VirtualBox runs on top of Hyper-V (green
-  turtle icon in the status bar). It works, but more slowly. Nested virtualisation is
-  off by default (set `NESTED_VIRT=1` only on a host without Hyper-V).
-- RAM: the VM takes 6 GB by default and Docker Desktop's WSL VM takes up to about 8 GB.
-  On a 16 GB laptop, quit Docker Desktop while the VM runs, or use `RAM_MB=4096`.
-- **Stop the laptop stack first** (`docker compose down`): the VM's NAT port forwards
-  use the same host ports (8080, 3000, 9090, 9093, 9095).
-
-### B. Laptop with Docker Desktop (Windows Git Bash or macOS)
-
-```bash
-cd operation-phoenix
-./scripts/init.sh        # detects Docker Desktop: adds the override, binds admin ports to 127.0.0.1
-./scripts/verify.sh      # expect "18 passed, 0 failed"
-./chaos/chaos.sh crash   # or any other scenario; ./chaos/chaos.sh alone shows the menu
-```
-
-On Docker Desktop, `init.sh` writes `COMPOSE_FILE=docker-compose.yml:docker-compose.desktop.yml`
-into `.env`, so plain `docker compose ps / logs / up -d` commands use the override too.
-
-Known Docker Desktop limits (not bugs in our code):
-- cAdvisor sees no per-container data, so the Grafana CPU and memory panels and the container memory alerts stay empty.
-- The responder's disk check sees the Docker Desktop VM disk, not your laptop disk.
-
-### C. Kubernetes
-
-Use k3s in the VM (`WITH_K3S=1`), or Docker Desktop → Settings → Kubernetes → Enable. Then:
-
-```bash
-./k8s/phoenix-k8s.sh deploy      # builds images, loads them into the cluster, applies k8s/
-./k8s/phoenix-k8s.sh kill-pod    # ReplicaSet replaces it
-./k8s/phoenix-k8s.sh hang        # liveness probe restarts it
-./k8s/phoenix-k8s.sh bad-release # rollout stalls, old pods keep serving, rollback
-./k8s/phoenix-k8s.sh teardown
-```
-
-Shop on Kubernetes: `http://<VM-IP or localhost>:30080`. NetworkPolicy is only enforced
-on k3s; Docker Desktop's Kubernetes ignores it.
-
-## 3. URLs, ports and credentials
-
-| URL | What | Login |
+| Script | virsh | What |
 |---|---|---|
-| http://localhost:8080 | Phoenix Shop (NGINX → API → Postgres/Redis) | none |
-| http://localhost:3000 | Grafana, dashboard "Operation Phoenix" | `admin` / `GRAFANA_ADMIN_PASSWORD` from `.env` |
-| http://localhost:9090 | Prometheus (targets, alerts) | none |
-| http://localhost:9093 | Alertmanager | none |
-| http://localhost:9095/incidents | Responder: active + recent incidents (JSON) | none |
-| http://localhost:9095/incidents/INC-... | One incident report (Markdown) | none |
-| http://localhost:30080 | Shop on Kubernetes (NodePort) | none |
-| `ssh -p 2222 phoenix@127.0.0.1` | VM over the NAT port forward (or `192.168.56.x:22` host-only) | `VM_PASS` you chose |
+| `status` | `dominfo`, `domifaddr`, `snapshot-list` | state, CPUs, RAM, IP, snapshots |
+| `info` | `qemu-agent-command ... guest-get-osinfo` | asks the guest OS, no network needed |
+| `stats` | `domstats` | CPU time, memory balloon, disk and network counters |
+| `start` / `stop` / `kill` | `start` / `shutdown` / `destroy` | boot, clean shutdown, pull the plug |
+| `freeze` / `unfreeze` | `suspend` / `resume` | pause the whole VM in RAM |
+| `snapshot` / `revert` | `snapshot-create-as` / `snapshot-revert --running` | save / go back |
+| `mem 1536` | `setmem --live` | change RAM without reboot (memory balloon) |
+| `cpus 3` | `setvcpus --live` | add a CPU without reboot (hotplug) |
+| `ssh` | `domifaddr` + ssh | log in with the key |
 
-- **Credentials** live only in `.env`, which `init.sh` creates with random values. Never commit it. To see the Grafana password: `grep GRAFANA .env`.
-- **Not reachable from outside:** Postgres (5432) and Redis (6379) are on the internal `phoenix-backend` network.
-- **Admin ports** (3000/9090/9093/9095) listen on `PHOENIX_BIND`: `0.0.0.0` in the VM, `127.0.0.1` on a laptop.
+How the responder (a container) controls the VM: docker-compose mounts the
+host's libvirt socket `/var/run/libvirt` into it, runs it as your user id and
+adds the host's `libvirt` group. That is the same permission you have in a
+terminal, nothing more. If libvirt is not reachable, the VM tile says
+*not available* and the containers keep working.
 
-**Reset everything.** This is destructive: it deletes the database, Grafana and Prometheus data.
+Why the **guest agent** for the health check and not ping/HTTP: it proves the
+operating system inside the VM is alive (not just the QEMU process), and it goes
+through libvirt, so it is not affected by firewall rules between Docker's and
+libvirt's networks.
 
+## 6. Monitoring: the Control Room (Boris)
+
+Files: `responder/phoenix/static/control_room.html` (one HTML file, no external
+libraries, works offline) and `responder/phoenix/server.py`.
+
+| Endpoint | What |
+|---|---|
+| `GET /` | the page; it asks `/api/status` every second |
+| `GET /api/status` | every service: status, CPU %, memory, processes; incidents; KPIs; backup status |
+| `GET /api/processes/<svc>` | `docker top` for one container |
+| `POST /api/chaos/<action>` | the break buttons |
+| `GET /incidents`, `/incidents/<id>` | incidents as JSON / one report as Markdown |
+| `GET /metrics` | Prometheus-format counters and histograms |
+
+Where the numbers come from:
+- containers: Docker stats API (the same as `docker stats`). CPU % = CPU time used
+  by the container ÷ CPU time of the whole machine in the same moment × number of CPUs.
+- VM: `virsh domstats` (`cpu.time`, `balloon.current`, `balloon.unused`, `vcpu.current`).
+- A background thread collects them every 2 s, so the page is always fast.
+
+Safety of the buttons: the page listens only on `127.0.0.1`; a button request
+must be JSON and come from the page itself. Another website open in the same
+browser cannot press them: browsers do not send cross-site JSON requests without
+permission, and the server also checks the `Origin` header.
+
+## 7. Automated administration (Jana)
+
+**Backups** (`backup/backup.sh`):
+1. `docker exec phoenix-db pg_dump --clean --if-exists` → gzip → `backups/files/phoenix-<time>.sql.gz`
+2. `gzip -t`: the file is complete
+3. `rsync` over SSH to the VM's `/backups` (all local copies, so after a VM revert the next run fills it again)
+4. `backups/status.json`: what the Control Room shows
+
+**Timer** (`backup/install-timer.sh`): a systemd *user* timer:
 ```bash
-docker compose down -v                     # stop, remove containers, networks AND volumes
-rm -rf runtime reports/*.md reports/*.json # VM: sudo rm -rf ... (files belong to uid 10002)
-rm .env                                    # optional: new passwords on the next init.sh
-./scripts/init.sh
+systemctl --user list-timers phoenix-backup.timer     # next run
+systemctl --user start phoenix-backup.service         # run now
+journalctl --user -u phoenix-backup -n 20             # output of the last runs
+loginctl enable-linger $USER                          # optional: keep running when logged out
 ```
 
-A softer reset (keeps the data): `docker compose down && ./scripts/init.sh`.
-To restore only the web config: `cp app/web/default.conf runtime/web/default.conf`.
+**Restore** (`backup/restore.sh`): fetches the newest backup *from the VM* with
+`scp` and loads it into PostgreSQL. `--local` uses the copy on the laptop.
 
-## 4. How the closed loop works (10 lines)
+**Disaster-recovery drill** (`backup/drill.sh --yes`): backup → count rows →
+`DROP TABLE` (the disaster) → the shop fails → restore from the VM → counts must
+match and the shop must answer 200 → report in `backups/drills/`. A backup you
+have never restored is not a backup. `--local` rehearses it without the VM.
 
-1. **Detect:** every 5 s the watchdog probes each service (`engine.py` `tick()`, `probes.py`). After 2 failures in a row it opens an incident.
-2. In parallel, Prometheus probes the services via blackbox; `ServiceProbeFailed` fires and Alertmanager POSTs it to `/alerts` (`alert.rules.yml`, `alertmanager.yml`, `server.py`).
-3. Only one incident per service can be active, so whichever path is first wins and the other is logged as a duplicate (`engine.py` `open_incident()`).
-4. **Diagnose:** `diagnose.py` checks, in order: missing, paused, OOM-killed, config drift (SHA-256 against the baseline), crash loop, exited, network detached, dependency down, healthy again (transient), unresponsive.
-5. If a dependency is the real cause (db down → api failing), it fixes the dependency first and links the incidents (`engine.py` `_handle()`).
-6. **Recover:** `playbooks.py` maps each cause to a ladder: least invasive fix first (start / unpause / reconnect / restore config), then recreate from the recorded spec.
-7. Every action goes through `docker_ops.py`, which reaches Docker only through the filtering socket proxy.
-8. **Verify:** 3 healthy probes in a row, 2 s apart, and Docker must not report the container unhealthy (`engine.py` `_verify()`). If verification fails, try the next rung.
-9. **Escalate:** when the ladder is exhausted, the state becomes `escalated`, a webhook is sent if configured, and the note says to restore the VM snapshot (Tier 3, `vm/snapshot.sh restore`).
-10. **Report:** `report.py` writes `reports/INC-*.md/.json` (timeline, evidence, MTTD, MTTR, downtime); Prometheus metrics feed the Grafana dashboard.
+**Hardening check** (`security/check.sh`): reads `docker inspect` for every
+container (user, read-only, capabilities, no-new-privileges, memory limit,
+ports), the networks, `.env` permissions, and `sshd -T` inside the VM.
 
-Latent faults (config drift, a missing network while still healthy) are found by the
-watchdog *before* users notice (`source = watchdog:drift / watchdog:topology`).
+## 8. Troubleshooting
 
-## 5. Troubleshooting: the 5 most likely problems
+| Symptom | Cause / fix |
+|---|---|
+| `permission denied ... docker.sock` | not in the `docker` group yet: log out and in |
+| VM tile "not available" | `virsh -c qemu:///system list --all` must work for your user; `id` must show `libvirt`; then `./phoenix.sh up` again (it reads the group id) |
+| `vm create` hangs at "waiting for the guest agent" | `virsh console phoenix-backup` (exit with Ctrl+]) and look at cloud-init; without internet the agent package cannot be installed |
+| `/dev/kvm missing` | enable VT-x / AMD-V in the BIOS |
+| backup "VM not running" | `./vm/phoenix-vm.sh start`; `./vm/phoenix-vm.sh ip` must print an address |
+| A container stays unhealthy | `docker compose logs <service>`; `./phoenix.sh down && ./phoenix.sh up` |
+| Disk almost full (95 %) | the responder deletes dangling Docker images and build cache by itself; change the level with `PHOENIX_DISK_THRESHOLD` in `.env` |
 
-| Symptom | Cause | Fix |
-|---|---|---|
-| `bash: ./scripts/init.sh: /usr/bin/env: bash\r` or `$'\r': command not found` | Scripts were checked out with Windows (CRLF) line endings | `.gitattributes` prevents this for fresh clones. In an old checkout: commit or stash your changes first, then `git rm --cached -r . && git reset --hard` (this discards uncommitted changes), or run `dos2unix` on the `*.sh` files |
-| `docker compose up` fails with `path / is mounted on / but it is not a shared or slave mount` | Docker Desktop without the override | Run `./scripts/init.sh` (it adds `COMPOSE_FILE` to `.env`), or `docker compose -f docker-compose.yml -f docker-compose.desktop.yml up -d` |
-| `verify.sh` / `chaos.sh` say `'jq' is required`, or jq is "not found" right after installing it | jq missing, or the terminal started before it was installed | `winget install jqlang.jq` / `sudo apt install jq`, then open a **new** terminal (VS Code: restart it) |
-| Port already in use (8080/3000/9090/5432...), or verify fails on a port check | Another program on the laptop (a local PostgreSQL, another web server), or the VM's NAT forwards and the laptop stack running at the same time | Run only one of VM / laptop stack. `Get-NetTCPConnection -LocalPort 8080` (PowerShell) shows who holds a port |
-| Responder shows `unhealthy`, or nothing gets fixed | Check `docker logs phoenix-responder`. `/health` returns 503 if the watchdog has stalled; `permission denied` on `/reports` means `init.sh` was not run (VM: wrong owner) | `docker compose restart responder`. VM: `sudo chown -R 10002:101 runtime/web reports` |
+## 9. Questions you may get in the oral exam
 
-More checks:
-- `docker compose ps`: everything Up/healthy?
-- `curl localhost:9095/incidents | jq '.active'`: is something still being handled?
-- Prometheus → Status → Targets: is every target up?
-
-## 6. Pre-presentation checklist (from DEMO.md)
-
-- [ ] Laptop stack stopped (`docker compose down`) if you present from the VM (ports collide)
-- [ ] VM started: `VBoxManage startvm phoenix-vm --type headless` (Windows: `"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"`)
-- [ ] `ssh -p 2222 phoenix@127.0.0.1`, `cd operation-phoenix`
-- [ ] `./scripts/verify.sh` → **18 passed, 0 failed** (if not: `docker compose up -d` and re-check)
-- [ ] Clear old reports: `sudo rm -f reports/*.md reports/*.json`
-- [ ] Browser tabs: Shop `:8080`, Grafana `:3000` (dashboard *Operation Phoenix*, refresh 5 s, last 15 min), Alertmanager `:9093`, Responder `:9095/incidents`
-- [ ] Terminals: left = commands, right = `docker logs -f phoenix-responder`
-- [ ] `./vm/snapshot.sh list` shows `phoenix-baseline`
-- [ ] `security/results/hardening-*.txt` exists (run `./security/audit.sh` once beforehand)
-- [ ] If showing Kubernetes: `./k8s/phoenix-k8s.sh status` shows all pods Running
-- [ ] Fallback ready: laptop stack (section 2B), screen recording, docs/RESULTS.md
-- [ ] Numbers on the slides = docs/RESULTS.md (detect ≈ 8 s, recover ≈ 6.5 s median)
+- *Why not just `restart: always`?* It restarts a crashed process, but it does not
+  notice a hang, does not raise memory after an OOM, does not fix the database
+  before the API, does not restore a wrong config, cannot touch a VM, and does not
+  tell anyone what happened.
+- *Why a VM and not another container for backups?* Isolation: a separate kernel
+  and disk. If Docker or the containers are broken or compromised, the backups
+  are somewhere else. It also lets us show KVM features: snapshots, live resize, guest agent.
+- *Why is the responder allowed to control Docker? Isn't that dangerous?* Yes, so it
+  only gets a filtered proxy, runs without root and capabilities, and listens only on localhost.
+- *What if the responder itself dies?* Docker restarts it (`restart: unless-stopped`) and
+  its health check fails if the watchdog loop stops.
+- *How do you know a fix worked?* 3 healthy checks in a row, plus Docker's own health state.

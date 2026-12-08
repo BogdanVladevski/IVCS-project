@@ -2,6 +2,28 @@
 
 Date: 2026-12-08 · Phase 1 audit, Status column added after Phase 2 fixes
 
+> **Version 2 (redesign, same day).** After the audit the team decided the
+> project was too big to run and present (12 containers, Kubernetes manifests,
+> Prometheus/Grafana/Alertmanager, VirtualBox scripts, a separate test sandbox).
+> Version 2 keeps the tested responder core and every fix below, and changes:
+>
+> | Removed | Replaced by |
+> |---|---|
+> | Redis cache | nothing (the API reads the database directly) |
+> | Prometheus, Alertmanager, Grafana, blackbox, cAdvisor, node-exporter | the **Control Room** page in the responder (`docker stats` / `virsh domstats`) |
+> | `k8s/`, `vm/` VirtualBox scripts, `chaos/chaos.sh`, `tests/e2e-sandbox/`, Docker Bench / Trivy scripts | Control Room buttons, `vm/phoenix-vm.sh` (**KVM/libvirt**), `backup/`, `security/check.sh` |
+> | `scripts/init.sh`, `docker-compose.desktop.yml` | `./phoenix.sh` |
+>
+> New in v2: the responder also heals a **KVM virtual machine** (`vm_ops.py`),
+> backups go to that VM with a systemd timer, and a disaster-recovery drill
+> proves restores work. Findings that refer to removed files below are kept as
+> history. Two new findings from measuring v2:
+>
+> | # | Finding | Status |
+> |---|---|---|
+> | N9 | After an escalation the watchdog re-opened the same incident on every check (seen with a 97 % full disk: one incident every 2 s) | fixed: 5-minute quiet period, test `test_escalated_service_is_not_reopened_every_tick` |
+> | N10 | The disk playbook prunes dangling images and build cache on whatever machine it runs on; on a developer PC that is the developer's Docker | documented; level adjustable with `PHOENIX_DISK_THRESHOLD` |
+
 ## Environment audited
 
 | Item | Found |

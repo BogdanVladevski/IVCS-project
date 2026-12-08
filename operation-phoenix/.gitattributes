@@ -1,0 +1,8 @@
+# Keep Unix line endings in the repository AND in every checkout, also on
+# Windows with core.autocrlf=true. Shell scripts, .env files and configs that
+# are bind-mounted into Linux containers break with CRLF ("$'\r': command not found").
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ova binary
+*.iso binary

@@ -5,3 +5,9 @@ reports/*
 security/results/
 __pycache__/
 .pytest_cache/
+*.pyc
+node_modules/
+.DS_Store
+.vscode/
+tests/e2e-sandbox/reports/
+tests/e2e-sandbox/baseline/

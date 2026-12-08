@@ -22,7 +22,7 @@ numbers are in [RESULTS.md](RESULTS.md).
 
 ```bash
 git clone https://github.com/BogdanVladevski/IVCS-project.git
-cd IVCS-project/operation-phoenix
+cd IVCS-project
 ./phoenix.sh install            # once, asks for your sudo password
 # log out, log in
 ./phoenix.sh up                 # .env with random passwords, build, start, wait until healthy

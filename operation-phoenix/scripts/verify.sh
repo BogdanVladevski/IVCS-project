@@ -3,6 +3,9 @@
 # Checks every layer the way a user and an operator would, and exits non-zero on any failure.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+for tool in docker curl jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "'$tool' is required (Windows: winget install jqlang.jq, Linux: sudo apt install $tool)"; exit 2; }
+done
 pass=0; fail=0
 check() {  # check "<description>" <command...>
   local desc=$1; shift
@@ -20,7 +23,10 @@ done
 echo "Networks"
 check "api attached to phoenix-frontend + phoenix-backend" bash -c \
   "docker inspect -f '{{json .NetworkSettings.Networks}}' phoenix-api | grep -q phoenix-frontend && docker inspect -f '{{json .NetworkSettings.Networks}}' phoenix-api | grep -q phoenix-backend"
-check "db NOT reachable from the host (backend is internal)" bash -c "! timeout 2 bash -c '</dev/tcp/127.0.0.1/5432'"
+# Test the container, not "is anything listening on 5432": a PostgreSQL installed
+# on the host itself (common on Windows laptops) would make that check fail.
+check "db publishes no ports to the host" bash -c '[ -z "$(docker port phoenix-db)" ]'
+check "phoenix-backend is an internal network (no route out)" bash -c '[ "$(docker network inspect -f "{{.Internal}}" phoenix-backend)" = true ]'
 
 echo "Configuration"
 check "web config matches baseline (no drift)" cmp -s app/web/default.conf runtime/web/default.conf

@@ -6,9 +6,9 @@ catalogue (table "products") and customer orders. It stands in for the workload
 of a small business. It exposes:
 
   GET  /health          liveness  - is the process able to answer at all?
-  GET  /ready           readiness - can it reach PostgreSQL and Redis?
+  GET  /ready           readiness - can it reach PostgreSQL?
   GET  /metrics         Prometheus metrics
-  GET  /api/products    service catalogue (PostgreSQL, cached in Redis)
+  GET  /api/products    service catalogue (PostgreSQL)
   POST /api/orders      create an order
   GET  /api/orders      list the latest orders
 
@@ -26,7 +26,6 @@ choice: with one process the OOM killer and crashes hit PID 1, so Docker sees
 the real failure (exit code 137 / OOMKilled) instead of a pre-fork master
 silently respawning a worker.
 """
-import json
 import os
 import threading
 import time
@@ -36,7 +35,6 @@ from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, ge
 
 APP_VERSION = os.getenv("APP_VERSION", "1.0.0")
 DB_DSN = os.getenv("DATABASE_URL", "")           # empty -> DB checks skipped
-REDIS_URL = os.getenv("REDIS_URL", "")            # empty -> cache disabled
 CHAOS_ENABLED = os.getenv("CHAOS_ENABLED", "false").lower() == "true"
 CHAOS_TOKEN = os.getenv("CHAOS_TOKEN", "")
 
@@ -57,13 +55,6 @@ def _db():
     return psycopg.connect(DB_DSN, connect_timeout=2)
 
 
-def _cache():
-    if not REDIS_URL:
-        return None
-    import redis
-    return redis.Redis.from_url(REDIS_URL, socket_timeout=1, socket_connect_timeout=1)
-
-
 def check_dependencies():
     result = {}
     if DB_DSN:
@@ -73,12 +64,6 @@ def check_dependencies():
             result["postgres"] = "up"
         except Exception as exc:  # noqa: BLE001 - we want every failure reported
             result["postgres"] = f"down: {exc.__class__.__name__}"
-    if REDIS_URL:
-        try:
-            _cache().ping()
-            result["redis"] = "up"
-        except Exception as exc:  # noqa: BLE001
-            result["redis"] = f"down: {exc.__class__.__name__}"
     return result
 
 
@@ -130,25 +115,11 @@ def index():
 
 @app.get("/api/products")
 def products():
-    cache = None
-    try:
-        cache = _cache()
-        if cache is not None:
-            hit = cache.get("products")
-            if hit:
-                return jsonify(source="cache", products=json.loads(hit))
-    except Exception:  # noqa: BLE001 - cache failure must not break the shop
-        cache = None
     if not DB_DSN:
         return jsonify(source="static", products=[{"id": 1, "name": "Demo service", "price": 1.0}])
     with _db() as conn:
         rows = conn.execute("SELECT id, name, price FROM products ORDER BY id").fetchall()
     items = [{"id": r[0], "name": r[1], "price": float(r[2])} for r in rows]
-    if cache is not None:
-        try:
-            cache.setex("products", 30, json.dumps(items))
-        except Exception:  # noqa: BLE001
-            pass
     return jsonify(source="database", products=items)
 
 

@@ -19,7 +19,7 @@
 
 | Time | Who | Do | Say |
 |---|---|---|---|
-| 0:00 | Bogdan | Show the shop, place an order | "A small business: a shop on one Linux server. Our goal: when it breaks, it fixes itself." |
+| 0:00 | Bogdan | Show the shop, place an order | "A small IT services company sells backups, help desk and hosting through this shop, running on one Linux server. Our goal: when it breaks, it fixes itself." |
 | 0:45 | Mila | `VBoxManage showvminfo phoenix-vm --machinereadable \| grep -E 'cpus\|memory\|nic'` and `./vm/snapshot.sh list` | "Everything runs in a VirtualBox VM: 4 vCPU, 6 GB, NAT for internet + host-only for management. The baseline snapshot is our last line of defence." |
 | 2:00 | Viktor | `docker compose ps` and `docker network ls \| grep phoenix` | "12 containers on 4 networks. The database network is internal: no route to the internet, invisible from the host." |
 | 3:00 | Boris | Grafana: all services UP | "Prometheus probes every service from outside every 5 seconds." |

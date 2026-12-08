@@ -3,7 +3,8 @@
 **Closed-loop incident response for a small-business IT environment**
 CSCI 3711 Introduction to Virtualization and Container Systems · UACS · 2026/27
 
-Operation Phoenix runs a small business's online shop on a virtualised Linux
+Operation Phoenix runs the online shop of a small managed-IT-services company
+(backups, endpoint protection, help desk, cloud hosting) on a virtualised Linux
 server and makes it heal itself. When something breaks, the system detects it,
 works out the root cause, applies the right fix, checks that the fix worked
 and writes a post-incident report, with no human involved.

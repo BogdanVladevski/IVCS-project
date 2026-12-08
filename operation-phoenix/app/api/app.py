@@ -1,13 +1,14 @@
 """
 Operation Phoenix - "Phoenix Shop" API
 =======================================
-A deliberately small business API (product catalogue + orders) that stands in
-for the workload of a small business. It exposes:
+A deliberately small business API for a managed IT services company: a service
+catalogue (table "products") and customer orders. It stands in for the workload
+of a small business. It exposes:
 
   GET  /health          liveness  - is the process able to answer at all?
   GET  /ready           readiness - can it reach PostgreSQL and Redis?
   GET  /metrics         Prometheus metrics
-  GET  /api/products    product list (PostgreSQL, cached in Redis)
+  GET  /api/products    service catalogue (PostgreSQL, cached in Redis)
   POST /api/orders      create an order
   GET  /api/orders      list the latest orders
 
@@ -139,7 +140,7 @@ def products():
     except Exception:  # noqa: BLE001 - cache failure must not break the shop
         cache = None
     if not DB_DSN:
-        return jsonify(source="static", products=[{"id": 1, "name": "Demo product", "price": 1.0}])
+        return jsonify(source="static", products=[{"id": 1, "name": "Demo service", "price": 1.0}])
     with _db() as conn:
         rows = conn.execute("SELECT id, name, price FROM products ORDER BY id").fetchall()
     items = [{"id": r[0], "name": r[1], "price": float(r[2])} for r in rows]

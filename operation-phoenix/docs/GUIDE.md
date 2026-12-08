@@ -27,7 +27,7 @@ Owners: **Bogdan** = responder + architecture · **Mila** = `vm/` ·
 | `app/web/default.conf` | **Known-good** NGINX config (the responder's baseline) | Viktor |
 | `app/web/index.html` | The shop page | Viktor |
 | `app/web/Dockerfile` | Unprivileged NGINX 1.30 image (uid 101), security-patched at build | Viktor |
-| `db/init.sql` | Tables + seed products | Viktor |
+| `db/init.sql` | Tables + seed data: the IT services catalogue | Viktor |
 | `responder/phoenix.yml` | Responder config: services, probes, timings, ladder limits | Bogdan |
 | `responder/phoenix/engine.py` | The closed loop: watchdog, incidents, recover, verify, escalate | Bogdan |
 | `responder/phoenix/diagnose.py` | Root-cause rules (missing → paused → OOM → drift → ... → transient → unresponsive) | Bogdan |

@@ -16,6 +16,21 @@ NS=phoenix
 K="kubectl -n $NS"
 TOKEN=$(kubectl -n $NS get secret phoenix-secrets -o jsonpath='{.data.CHAOS_TOKEN}' 2>/dev/null | base64 -d || echo change-me-chaos)
 
+# Make locally built images visible to the cluster's container runtime.
+load_images() {
+  local ctx; ctx=$(kubectl config current-context 2>/dev/null || true)
+  if command -v k3s >/dev/null 2>&1; then
+    docker save "$@" | sudo k3s ctr images import -          # k3s (the VM setup)
+  elif [[ $ctx == kind-* ]]; then
+    kind load docker-image "$@" --name "${ctx#kind-}"
+  elif [[ $ctx == minikube ]]; then
+    for i in "$@"; do minikube image load "$i"; done
+  elif [[ $ctx == docker-desktop ]]; then
+    :                                                          # shares Docker's image store
+  else
+    echo "!! unknown cluster '$ctx': make sure it can pull $*"
+  fi
+}
 one_api_pod() { $K get pods -l app=api -o jsonpath='{.items[0].metadata.name}'; }
 chaos() { $K exec "$1" -- python -c "import urllib.request as u; print(u.urlopen(u.Request('http://127.0.0.1:8000/chaos/$2', method='POST', headers={'X-Chaos-Token':'$TOKEN'}), timeout=3).read().decode())"; }
 
@@ -23,11 +38,12 @@ case "${1:-}" in
   deploy)
     docker build -t phoenix/api:1.0.0 app/api
     docker build -t phoenix/web:1.0.0 app/web
-    docker save phoenix/api:1.0.0 phoenix/web:1.0.0 | sudo k3s ctr images import -
+    load_images phoenix/api:1.0.0 phoenix/web:1.0.0
     kubectl apply -f k8s/00-namespace-config.yaml -f k8s/10-data.yaml -f k8s/20-app.yaml -f k8s/30-resilience.yaml
     $K rollout status deploy/api --timeout=180s
     $K rollout status deploy/web --timeout=120s
-    echo "Shop: http://$(hostname -I | awk '{print $1}'):30080"
+    IP=$(hostname -I 2>/dev/null | awk '{print $1}') || true
+    echo "Shop: http://${IP:-localhost}:30080"
     ;;
   status)
     $K get pods -o wide; $K get svc; $K get hpa,pdb 2>/dev/null || true ;;

@@ -25,6 +25,7 @@ class Settings:
     services: dict
     watch_interval: float = 5.0
     failure_threshold: int = 2
+    startup_grace: float = 120.0             # s after responder start: ignore services never seen healthy
     verify_successes: int = 3
     verify_interval: float = 2.0
     verify_timeout: float = 60.0
@@ -61,6 +62,7 @@ def load(path: Optional[str] = None) -> Settings:
         services=services,
         watch_interval=w.get("interval_seconds", 5),
         failure_threshold=w.get("failure_threshold", 2),
+        startup_grace=w.get("startup_grace_seconds", 120),
         verify_successes=v.get("successes_required", 3),
         verify_interval=v.get("interval_seconds", 2),
         verify_timeout=v.get("timeout_seconds", 60),

@@ -49,6 +49,8 @@ class Engine:
         self.recent: dict[str, deque] = defaultdict(lambda: deque(maxlen=20))
         self.lock = threading.Lock()
         self._stop = threading.Event()
+        self.started = time.time()
+        self.seen_healthy: set[str] = set()
 
     # ---------------------------------------------------------------- intake
     def open_incident(self, service: str, source: str, first_seen: float | None = None,
@@ -99,6 +101,20 @@ class Engine:
         INCIDENTS.labels(inc.service, d.cause.value, inc.source).inc()
         MTTD.labels(inc.service).observe(inc.mttd)
         inc.log(f"diagnosis: {d.cause.value} - {d.summary}")
+
+        # Healthy again before we touched it: verify, act only if it fails again.
+        if d.cause == Cause.TRANSIENT:
+            if self._verify(inc, inc.service):
+                inc.notes.append("service was healthy again when diagnosed; no recovery action taken")
+                inc.verified_at = time.time()
+                inc.set_state(State.RESOLVED)
+                return
+            d = diagnose(self.s.services[inc.service], self.s, self.docker, self.probe)
+            if d.cause == Cause.TRANSIENT:      # flapping between ok and failing: treat as a hang
+                d = Diagnosis(Cause.UNRESPONSIVE, f"{inc.service} keeps failing verification", inc.service,
+                              d.evidence)
+            inc.notes.append(f"failed again during verification: {d.cause.value} - {d.summary}")
+            inc.log(f"re-diagnosis: {d.cause.value}")
 
         # A dependency is the real culprit: fix it first, then re-check us.
         if d.cause == Cause.DEPENDENCY_DOWN:
@@ -263,7 +279,10 @@ class Engine:
                 continue
             r = self.probe(spec.probe)
             UP.labels(name).set(1 if r.ok else 0)
+            if not r.ok and name not in self.seen_healthy and time.time() - self.started < self.s.startup_grace:
+                continue                # still booting (e.g. web waits for api): not an incident
             if r.ok:
+                self.seen_healthy.add(name)
                 self.fail_streak[name] = 0
                 self.first_fail.pop(name, None)
                 if config_drift(spec):  # latent fault: config changed but not yet loaded

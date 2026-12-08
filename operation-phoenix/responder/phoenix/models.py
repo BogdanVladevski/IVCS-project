@@ -20,6 +20,7 @@ class Cause(str, enum.Enum):
     DEPENDENCY_DOWN = "dependency_down"          # a service it depends on is down
     UNRESPONSIVE = "unresponsive"                # running but probes fail (hang)
     DISK_PRESSURE = "disk_pressure"              # host disk almost full
+    TRANSIENT = "transient"                      # healthy again before any action was taken
     UNKNOWN = "unknown"
 
 

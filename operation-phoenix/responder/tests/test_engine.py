@@ -75,7 +75,7 @@ def make(tmp_path, **over):
         "db": ServiceSpec("db", "phoenix-db", {"svc": "db"}, networks=["phoenix-backend"]),
     }
     s = Settings(services=services, verify_successes=2, verify_interval=0.0, verify_timeout=0.05,
-                 reports_dir=str(tmp_path), disk_path=str(tmp_path), disk_threshold=1.01)
+                 reports_dir=str(tmp_path), disk_path=str(tmp_path), disk_threshold=1.01, startup_grace=0)
     for k, v in over.items():
         setattr(s, k, v)
     d = FakeDocker()
@@ -344,3 +344,72 @@ def test_unknown_playbook_step_is_rejected(tmp_path):
     assert playbooks.execute("prune_images", spec, diag, d) == "prune_images"
     with pytest.raises(ValueError):
         playbooks.execute("no-such-step", spec, diag, d)
+
+
+# ------------------------------------------- found in the live run (Phase 3)
+def test_transient_failure_is_verified_not_restarted(tmp_path):
+    """A service that is healthy again when diagnosed (late alert, finished booting)
+    must not be restarted: that would cause the outage we want to avoid."""
+    eng, d = make(tmp_path)
+    inc = run(eng, "web")                 # all containers healthy, probe passes
+    assert inc.diagnosis.cause == Cause.TRANSIENT
+    assert d.calls == []                  # no restart, no start, nothing
+    assert inc.state == State.RESOLVED and inc.actions == []
+
+
+def test_late_alertmanager_alert_after_watchdog_fix_does_nothing(tmp_path):
+    eng, d = make(tmp_path)
+    d.add("phoenix-api", status="exited", exit_code=1, networks=["phoenix-frontend", "phoenix-backend"])
+    run(eng, "api")                       # watchdog path fixes it
+    calls = list(d.calls)
+    late = eng.open_incident("api", "alertmanager:ServiceProbeFailed", background=False)
+    assert late.diagnosis.cause == Cause.TRANSIENT
+    assert d.calls == calls               # the late alert caused no second action
+
+
+def test_transient_that_fails_again_is_recovered(tmp_path):
+    eng, d = make(tmp_path)
+    real, web_probes = eng.probe, []
+
+    def probe(spec):
+        # web: healthy at the first probe (diagnosis), down afterwards until restarted
+        if spec["svc"] == "web":
+            web_probes.append(1)
+            ok = len(web_probes) == 1 or ("restart", "phoenix-web") in d.calls
+            return ProbeResult(ok, "ok" if ok else "down")
+        return real(spec)
+    eng.probe = probe
+    inc = run(eng, "web")
+    assert inc.diagnosis.cause == Cause.TRANSIENT
+    assert ("restart", "phoenix-web") in d.calls
+    assert inc.state == State.RESOLVED
+
+
+def test_startup_grace_ignores_services_that_are_still_booting(tmp_path):
+    eng, d = make(tmp_path, startup_grace=120)
+    opened = []
+    eng.open_incident = lambda svc, src, first_seen=None, hint=None, background=True: opened.append(svc)
+    d.add("phoenix-web", status="created", exit_code=0, networks=["phoenix-frontend"])  # not started yet
+    for _ in range(5):
+        eng.tick()
+    assert opened == []
+
+
+def test_startup_grace_does_not_hide_a_failure_after_first_healthy(tmp_path):
+    eng, d = make(tmp_path, startup_grace=120)
+    opened = []
+    eng.open_incident = lambda svc, src, first_seen=None, hint=None, background=True: opened.append(svc)
+    eng.tick()                            # everything healthy once
+    d.add("phoenix-web", status="exited", exit_code=1, networks=["phoenix-frontend"])
+    eng.tick(); eng.tick()
+    assert opened == ["web"]
+
+
+def test_startup_grace_expires(tmp_path):
+    eng, d = make(tmp_path, startup_grace=120)
+    opened = []
+    eng.open_incident = lambda svc, src, first_seen=None, hint=None, background=True: opened.append(svc)
+    eng.started -= 121                    # responder has been up for 2 minutes
+    d.add("phoenix-web", status="exited", exit_code=1, networks=["phoenix-frontend"])
+    eng.tick(); eng.tick()
+    assert opened == ["web"]

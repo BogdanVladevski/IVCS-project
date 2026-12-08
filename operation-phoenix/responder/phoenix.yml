@@ -4,6 +4,8 @@
 watchdog:
   interval_seconds: 5        # how often every service is probed
   failure_threshold: 2       # consecutive failed probes before an incident opens
+  startup_grace_seconds: 120 # after the responder starts, a service that has never been
+                             # healthy yet is still booting (compose starts web last), not broken
 
 verification:
   successes_required: 3      # consecutive healthy probes = "recovered"

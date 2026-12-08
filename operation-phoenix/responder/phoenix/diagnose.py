@@ -12,7 +12,8 @@ cheapest-to-confirm explanation wins:
   6. exited (code 0/!0) -> CONTAINER_STOPPED / CONTAINER_CRASHED
   7. missing network    -> NETWORK_DETACHED
   8. dependency down    -> DEPENDENCY_DOWN (target = the dependency)
-  9. otherwise          -> UNRESPONSIVE (running, but not answering)
+  9. probe passes now   -> TRANSIENT (healthy again: nothing to fix)
+ 10. otherwise          -> UNRESPONSIVE (running, but not answering)
 """
 from __future__ import annotations
 
@@ -91,6 +92,12 @@ def diagnose(spec: ServiceSpec, settings: Settings, docker, probe_fn=probe) -> D
                              f"({res.detail})", dep, {**ev, "dependency": dep, "dependency_probe": res.detail})
 
     res = probe_fn(spec.probe)
+    if res.ok:
+        # The failure is over (e.g. a late Alertmanager alert after the watchdog
+        # already fixed it, or a container that was still starting). Restarting a
+        # healthy service would cause the outage we are trying to prevent.
+        return Diagnosis(Cause.TRANSIENT, f"{spec.container} is healthy again ({res.detail}); no action needed",
+                         spec.name, {**ev, "probe": res.detail})
     return Diagnosis(Cause.UNRESPONSIVE, f"{spec.container} is running but not answering ({res.detail})",
                      spec.name, {**ev, "probe": res.detail})
 

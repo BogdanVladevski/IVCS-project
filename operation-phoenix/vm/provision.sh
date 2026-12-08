@@ -15,6 +15,7 @@ echo ">> Docker Engine + Compose plugin (official repository)"
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
+# shellcheck source=/dev/null
 . /etc/os-release
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
   > /etc/apt/sources.list.d/docker.list
@@ -36,6 +37,10 @@ systemctl enable --now docker
 systemctl restart docker
 
 echo ">> Firewall (default deny inbound)"
+# NOTE: Docker writes its own iptables rules ahead of ufw, so ports PUBLISHED by
+# docker compose are reachable even without a ufw rule. To keep the admin ports
+# (3000/9090/9093/9095) off a network, set PHOENIX_BIND in .env to the address
+# they should listen on (see .env.example); ufw only protects non-Docker ports (ssh).
 ufw default deny incoming
 ufw default allow outgoing
 for p in 22 8080 3000 9090 9093 9095 30080; do ufw allow "$p/tcp"; done

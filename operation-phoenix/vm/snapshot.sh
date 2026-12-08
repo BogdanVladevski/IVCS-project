@@ -10,6 +10,13 @@
 # When the responder escalates (automatic recovery failed), restoring the
 # baseline snapshot brings the whole server back to a known-good state.
 set -euo pipefail
+# VBoxManage is not on PATH in Git Bash on Windows: fall back to the default install folder.
+if ! command -v VBoxManage >/dev/null 2>&1; then
+  for d in "${VBOX_MSI_INSTALL_PATH:-}" "/c/Program Files/Oracle/VirtualBox" "/Applications/VirtualBox.app/Contents/MacOS"; do
+    if [ -n "$d" ] && { [ -x "$d/VBoxManage.exe" ] || [ -x "$d/VBoxManage" ]; }; then PATH="$PATH:$d"; break; fi
+  done
+  command -v VBoxManage >/dev/null 2>&1 || { echo "VBoxManage not found: install VirtualBox 7.x or add it to PATH"; exit 1; }
+fi
 VM=${VM_NAME:-phoenix-vm}
 NAME=${2:-phoenix-baseline}
 
